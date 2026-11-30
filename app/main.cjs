@@ -8,6 +8,7 @@ const {
   safeStorage,
   protocol,
   clipboard,
+  net,
 } = require("electron");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -20,7 +21,10 @@ const { Engine } = require("./engine.cjs");
 const { UpdateController, REPOSITORY } = require("./updater.cjs");
 
 const smoke = !app.isPackaged && process.argv.includes("--smoke");
-if (smoke)
+const ttsTest = !app.isPackaged && process.argv.includes("--tts-test");
+if (ttsTest)
+  app.setPath("userData", path.resolve(__dirname, "../validation/tts-test-profile"));
+else if (smoke)
   app.setPath(
     "userData",
     path.resolve(__dirname, `../validation/profile-${Date.now()}`),
@@ -124,7 +128,10 @@ function handle(name, action) {
   });
 }
 
+let dubbing;
 function installIPC() {
+  const tts = require("./tts.cjs").register({ handle, dialog, win: () => win, safeStorage, directory: app.getPath("userData"), fetcher: (url, options) => net.fetch(url, options) });
+  dubbing = require("./video-dubbing.cjs").register({handle,dialog,win:()=>win,directory:app.getPath("userData"),tts,report:value=>{if(win&&!win.isDestroyed())win.webContents.send("dub:progress",value);}});
   handle("updates:get", () => updates.getState());
   handle("updates:check", () => updates.check());
   handle("updates:download", () => updates.download());
@@ -209,6 +216,12 @@ function installIPC() {
     engine.commit();
     engine.schedule(0);
   });
+  handle("settings:test-video",async()=>{
+    if(!apiKey)throw Error("请先保存视频处理 API Key。");
+    if(engine.busy)throw Error("当前有任务正在执行，请稍后测试。");
+    await engine.client.json("/api/v1/tools-sync/request-media-upload-url",{});
+    return true;
+  });
 }
 
 function mediaResponse(request) {
@@ -217,14 +230,14 @@ function mediaResponse(request) {
     const [id, kind] = url.pathname.split("/").filter(Boolean);
     if (url.hostname !== "video" || !["source", "output"].includes(kind))
       return new Response(null, { status: 404 });
-    const task = engine.task(id);
+    const task = id === "dubbing" ? null : engine.task(id);
     const file =
-      kind === "output"
+      id === "dubbing" ? dubbing?.media(kind) : kind === "output"
         ? task.outputPath
         : task.source.type === "local"
           ? task.source.path
           : null;
-    if (!file || (kind === "output" && task.state !== "completed"))
+    if (!file || (task && kind === "output" && task.state !== "completed"))
       return new Response(null, { status: 404 });
     const size = fs.statSync(file).size;
     let start = 0,

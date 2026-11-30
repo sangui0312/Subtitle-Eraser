@@ -81,11 +81,89 @@ async function run({ win, engine, store, safeStorage, updates }) {
   updates.native.checkForUpdates = checkForUpdates;
   assert.equal(
     await execute(
-      '!document.getElementById("toolHome").hidden && document.querySelectorAll("[data-open-tool]").length === 2',
+      '!document.getElementById("toolHome").hidden && document.querySelectorAll("[data-open-tool]").length === 4',
     ),
     true,
   );
   await screenshot("11-tool-home.png");
+  await execute('if(document.getElementById("updateDialog").open)document.getElementById("updateDialog").close()');
+  await execute('document.getElementById("homeSettings").click()');
+  await until('document.getElementById("settingsDialog").open && document.getElementById("settingsDialog").contains(document.getElementById("ttsKey"))',"central API settings");
+  await screenshot("14-api-settings.png");
+  await execute('document.getElementById("settingsDialog").close();document.querySelector("[data-open-tool=dubbing]").click()');
+  await until('!document.getElementById("dubbingView").hidden && document.getElementById("dubVoice").options.length===8',"video translation workbench");
+  await screenshot("15-video-dubbing.png");
+  await execute('document.querySelector("#dubbingView .toolbox-back").click()');
+  await execute('document.querySelector("[data-open-tool=tts]").click();');
+  await until('!document.getElementById("ttsView").hidden && document.getElementById("ttsLanguage").options.length === 12',"open subtitle TTS tool");
+  await until('document.getElementById("ttsVoice").options.length===8',"offline Google voice list");
+  await execute('document.getElementById("ttsLanguage").value="en-US";document.getElementById("ttsLanguage").dispatchEvent(new Event("change"));document.getElementById("ttsAudition").click();');
+  await until('!document.getElementById("ttsSampleAudio").hidden && document.getElementById("ttsSampleAudio").duration>0',"offline built-in voice sample");
+  await execute('document.getElementById("ttsRate").value="15";document.getElementById("ttsRate").dispatchEvent(new Event("input"));');
+  assert.equal(await execute('document.getElementById("ttsRateLabel").textContent'),"+15% · 较快");
+  await execute('document.getElementById("ttsRate").value="0";document.getElementById("ttsRate").dispatchEvent(new Event("input"));');
+  await sleep(150);
+  await screenshot("13-tts-workspace.png");
+  if (process.argv.includes("--tts-only")) {
+    win.webContents.debugger.attach("1.3");
+    const fixture=path.join(output,"拖入字幕.srt");
+    fs.writeFileSync(fixture,"1\n00:00:00,000 --> 00:00:02,000\nHello world\n\n2\n00:00:02,000 --> 00:00:04,000\nGoodbye world\n");
+    const point=await execute('(()=>{const r=document.getElementById("ttsDropZone").getBoundingClientRect();return {x:Math.round(r.left+r.width/2),y:Math.round(r.top+r.height/2)}})()');
+    for (const type of ["dragEnter","dragOver","drop"]) await win.webContents.debugger.sendCommand("Input.dispatchDragEvent",{type,...point,data:{items:[],files:[fixture],dragOperationsMask:1}});
+    await until('document.getElementById("ttsCues").textContent.includes("Goodbye world")',"native SRT drop");
+    await execute('document.getElementById("ttsSelectAll").click()');
+    assert.equal(await execute('document.getElementById("ttsText").value'),"Hello world Goodbye world");
+    await execute('document.getElementById("ttsSelectAll").click()');
+    assert.equal(await execute('document.getElementById("ttsText").value'),"");
+    await execute('window.toolbox.open("dubbing")');
+    const videoFixture=path.join(output,"video-translation-phase1","source.mp4");
+    if(fs.existsSync(videoFixture)){
+      const target=await execute('(()=>{const r=document.getElementById("dubDrop").getBoundingClientRect();return {x:Math.round(r.left+r.width/2),y:Math.round(r.top+r.height/2)}})()');
+      for(const type of ["dragEnter","dragOver","drop"])await win.webContents.debugger.sendCommand("Input.dispatchDragEvent",{type,...target,data:{items:[],files:[videoFixture],dragOperationsMask:1}});
+      await until('document.getElementById("dubSource").textContent.includes("source.mp4") && document.getElementById("dubVideo").duration>0',"native MP4 drop and playback metadata");
+      const {dialog}=require("electron"),originalOpen=dialog.showOpenDialog;
+      dialog.showOpenDialog=async()=>({filePaths:[fixture]});
+      try{
+        await execute('document.getElementById("dubSrt").click()');
+        await until('document.querySelectorAll("#dubCues .dub-cue").length===2',"import source subtitles");
+      }finally{dialog.showOpenDialog=originalOpen;}
+      await execute('document.querySelector("[data-dub-filter=over]").click()');
+      await until('document.querySelector("#dubCues .dub-empty")!==null',"empty filtered subtitle list");
+      await execute('document.querySelector("[data-dub-filter=all]").click()');
+      await until('document.querySelectorAll("#dubCues .dub-cue").length===2',"restore all subtitles");
+      assert.equal(await execute('Array.from(document.querySelectorAll("#dubbingView button")).every(b=>b.title.length>0)'),true);
+      await execute('(()=>{const row=document.querySelector("#dubCues .dub-cue");const input=row.querySelectorAll("textarea")[1];input.value="Hello";input.dispatchEvent(new Event("input"));row.querySelector(".dub-actions button").click()})()');
+      await until('document.getElementById("dubFeedback").dataset.kind==="success" && document.querySelector("[data-dub-synth]").disabled===false',"saved translated draft");
+      await execute('document.querySelector("[data-dub-synth]").click()');
+      await until('document.getElementById("dubFeedback").dataset.kind==="error" && document.querySelector(".dub-cue-error")!==null',"visible API failure and cue error");
+      await execute('document.querySelector("[data-dub-filter=error]").click()');
+      await until('document.querySelectorAll("#dubCues .dub-cue").length===1',"failed cue filter");
+      await screenshot("17-dubbing-error.png");
+      await execute('document.querySelector("[data-dub-filter=all]").click()');
+      await screenshot("16-dubbing-import.png");
+      const secondFixture=path.join(output,"second-dubbing-fixture.mp4");
+      fs.copyFileSync(videoFixture,secondFixture);
+      for(const type of ["dragEnter","dragOver","drop"])await win.webContents.debugger.sendCommand("Input.dispatchDragEvent",{type,...target,data:{items:[],files:[videoFixture,secondFixture],dragOperationsMask:1}});
+      await until('document.querySelectorAll("#dubTasks .dub-task").length===2 && document.getElementById("dubSource").textContent.includes("second-dubbing-fixture")',"native multi-video import");
+      await execute('Array.from(document.querySelectorAll("#dubTasks button")).find(b=>b.textContent.includes("source.mp4")).click()');
+      await until('document.getElementById("dubSource").textContent.includes("source.mp4") && document.querySelectorAll("#dubCues .dub-cue").length===2',"switch task retains subtitles");
+      await execute('document.getElementById("dubSelectAll").click()');
+      await until('document.getElementById("dubBatch").disabled',"unselect all tasks");
+      await execute('document.getElementById("dubSelectAll").click()');
+      await until('!document.getElementById("dubBatch").disabled',"select all tasks");
+      assert.equal(await execute('(()=>{const [left,middle,right]=document.querySelector(".dub-layout").children;return left.getBoundingClientRect().right<middle.getBoundingClientRect().left && middle.getBoundingClientRect().right<right.getBoundingClientRect().left})()'),true);
+      await execute('window.confirm=()=>true;document.querySelector("#dubTasks .dub-task.selected .remove-task").click()');
+      await until('document.querySelectorAll("#dubTasks .dub-task").length===1 && document.getElementById("dubSource").textContent.includes("second-dubbing-fixture")',"remove current task switches preview");
+      const restoreTarget=await execute('(()=>{const r=document.getElementById("dubDrop").getBoundingClientRect();return {x:Math.round(r.left+r.width/2),y:Math.round(r.top+r.height/2)}})()');
+      for(const type of ["dragEnter","dragOver","drop"])await win.webContents.debugger.sendCommand("Input.dispatchDragEvent",{type,...restoreTarget,data:{items:[],files:[videoFixture],dragOperationsMask:1}});
+      await until('document.querySelectorAll("#dubTasks .dub-task").length===2 && document.getElementById("dubSource").textContent.includes("source.mp4") && document.querySelectorAll("#dubCues .dub-cue").length===2',"reimport restores removed task");
+      await until('!document.getElementById("dubBatch").disabled && document.getElementById("dubVideo").readyState>=2',"restored task video ready");
+      win.focus();
+      await screenshot("18-dubbing-three-columns.png");
+    }
+    return {passed:true,scope:"central settings, video workbench and native MP4 drop, TTS offline voices and SRT select all"};
+  }
+  await execute('document.querySelector("#ttsView .toolbox-back").click();');
   await execute('document.querySelector("[data-open-tool=subtitle]").click();');
   await until(
     '!document.getElementById("subtitleView").hidden',
@@ -640,6 +718,17 @@ async function run({ win, engine, store, safeStorage, updates }) {
     'document.querySelectorAll("[data-job]").length === 1 && document.getElementById("enhanceVersion").value === "professional" && document.querySelector("[name=bit_depth]").value === "10"',
     "restore remaining task settings after removal",
   );
+  const srtFixture = path.join(output, "拖入字幕.srt");
+  fs.writeFileSync(srtFixture, "1\n00:00:00,000 --> 00:00:02,000\nHello world\n\n2\n00:00:02,000 --> 00:00:04,000\nGoodbye world\n");
+  await execute('window.toolbox.open("tts")');
+  await sleep(150);
+  await dropFiles([srtFixture], "ttsDropZone");
+  await until('document.getElementById("ttsCues").textContent.includes("Hello world")', "native SRT file drop");
+  await execute('document.getElementById("ttsSelectAll").click();');
+  assert.equal(await execute('document.getElementById("ttsText").value'),"Hello world Goodbye world");
+  assert.equal(await execute('document.getElementById("ttsSelectAll").textContent'),"取消全选");
+  await execute('document.getElementById("ttsSelectAll").click();');
+  assert.equal(await execute('document.getElementById("ttsText").value'),"");
   const errors = await execute("window.smokeErrors");
   assert.deepEqual(errors, []);
   const saved = JSON.parse(fs.readFileSync(store.file, "utf8"));

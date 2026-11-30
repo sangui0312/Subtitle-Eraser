@@ -39,6 +39,16 @@ async function checkInstaller(context) {
   process.stdout.write(
     "INSTALLER_APP_DIRECTORY_REQUIRED static configuration check passed.\n",
   );
+  if(context){
+    const media=path.join(root,"build","ffmpeg");
+    for(const name of ["ffmpeg.exe","ffprobe.exe","LICENSE","README.txt","SOURCES.txt","SHA256SUMS.txt"])
+      if(!fs.existsSync(path.join(media,name)))throw Error("缺少媒体组件："+name+"。请先运行 npm run prepare:ffmpeg。");
+    const expected={"ffmpeg.exe":"ed8f66cb877087a96f5bbb40a2944f0e764f2ad8870d5cb647360d912e62bc07","ffprobe.exe":"df0199f606faa88e9ad192732a7c3987acfb647663534c297772e17730611a08"};
+    for(const [name,hash] of Object.entries(expected)){
+      const actual=require("node:crypto").createHash("sha256").update(fs.readFileSync(path.join(media,name))).digest("hex");
+      if(actual!==hash)throw Error("媒体组件校验失败："+name);
+    }
+  }
 }
 
 module.exports = checkInstaller;

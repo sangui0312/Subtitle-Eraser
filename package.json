@@ -1,8 +1,8 @@
 {
   "name": "subtitle-eraser",
-  "version": "1.3.1",
+  "version": "1.4.0",
   "private": true,
-  "description": "A simple desktop workspace for video subtitle removal",
+  "description": "Desktop video subtitle removal, enhancement and multilingual dubbing toolbox",
   "author": "Subtitle Eraser",
   "repository": {
     "type": "git",
@@ -15,6 +15,7 @@
     "test": "node --test tests/*.test.cjs",
     "smoke": "electron . --smoke",
     "verify:installer": "node --use-system-ca tools/check-installer.cjs",
+    "prepare:ffmpeg": "node tools/prepare-ffmpeg.cjs",
     "dist:win": "electron-builder --win nsis --x64 --publish never"
   },
   "devDependencies": {
@@ -33,6 +34,9 @@
       "app/**/*",
       "ui/**/*",
       "package.json"
+    ],
+    "extraResources": [
+      {"from":"build/ffmpeg","to":"ffmpeg"}
     ],
     "win": {
       "target": [

@@ -1,6 +1,7 @@
 node_modules/
 dist/
 validation/
+build/ffmpeg/
 .env
 .env.*
 *.log

@@ -419,6 +419,7 @@ function openSettings() {
       ? "密钥已加密保存。留空将继续使用已保存密钥。"
       : "密钥通过 Windows 加密保存在本机。");
   $("clearKeyBtn").hidden = !state.hasKey && !state.credentialError;
+  $("videoKeyStatus").textContent = state.hasKey?"密钥已保存":"尚未配置密钥";
   $("settingsDialog").showModal();
 }
 async function changeOptions(patch) {
@@ -643,8 +644,21 @@ $("settingsForm").addEventListener("submit", async (event) => {
     toast("设置已保存。");
   }
 });
+$("videoKeyTest").addEventListener("click",async()=>{
+  const button=$("videoKeyTest"),status=$("videoKeyStatus");
+  button.disabled=true;status.textContent="正在测试连接…";
+  try{
+    const value=$("apiKeyInput").value.trim();
+    if(value)await api.saveSettings({theme:state.settings.theme,newKey:value});
+    $("apiKeyInput").value="";
+    await api.testVideoKey();
+    status.textContent="连接成功";
+  }catch(error){status.textContent=error.message;}
+  finally{button.disabled=false;}
+});
 $("settingsDialog").addEventListener("close", () => {
   $("apiKeyInput").value = "";
+  $("ttsKey").value = "";
 });
 $("linkForm").addEventListener("submit", async (event) => {
   event.preventDefault();

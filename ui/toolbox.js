@@ -476,6 +476,10 @@
     $("toolHome").hidden = next !== "home";
     $("subtitleView").hidden = next !== "subtitle";
     $("enhanceView").hidden = next !== "enhance";
+    $("ttsView").hidden = next !== "tts";
+    $("dubbingView").hidden = next !== "dubbing";
+    if(next !== "dubbing") { $("dubVideo").pause(); $("dubAudio").pause(); }
+    if (next !== "tts") { $("ttsAudio").pause(); $("ttsSampleAudio").pause(); }
     if (next !== "subtitle") $("video").pause();
     if (next !== "enhance") $("enhanceVideo").pause();
     if (next === "enhance") {
@@ -496,7 +500,7 @@
     button.addEventListener("click", () => open(button.dataset.openTool));
   for (const button of document.querySelectorAll(".toolbox-back"))
     button.addEventListener("click", () => open("home"));
-  for (const id of ["homeSettings", "enhanceSettings"])
+  for (const id of ["homeSettings", "enhanceSettings", "ttsSettings", "dubSettings"])
     $(id).addEventListener("click", () => $("settingsBtn").click());
   for (const id of ["homeTheme", "enhanceTheme"])
     $(id).addEventListener("click", () => $("themeBtn").click());

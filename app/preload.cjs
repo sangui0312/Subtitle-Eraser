@@ -9,6 +9,44 @@ contextBridge.exposeInMainWorld(
   "eraser",
   Object.freeze({
     getState: () => invoke("workspace:get"),
+    dubbing: Object.freeze({
+      onProgress:callback=>{
+        const listener=(_event,value)=>callback(value);
+        ipcRenderer.on("dub:progress",listener);
+        return ()=>ipcRenderer.removeListener("dub:progress",listener);
+      },
+      state:()=>invoke("dub:state"),
+      list:()=>invoke("dub:list"),
+      select:id=>invoke("dub:select",id),
+      remove:id=>invoke("dub:remove",id),
+      batch:input=>invoke("dub:batch",input),
+      pick:()=>invoke("dub:pick"),
+      drop:file=>invoke("dub:drop",webUtils.getPathForFile(file)),
+      dropMany:files=>invoke("dub:drop-many",Array.from(files,file=>webUtils.getPathForFile(file))),
+      subtitles:()=>invoke("dub:subtitles"),
+      recognize:()=>invoke("dub:recognize"),
+      translate:locale=>invoke("dub:translate",locale),
+      review:()=>invoke("dub:review"),
+      fit:id=>invoke("dub:fit",id),
+      applyFit:id=>invoke("dub:apply-fit",id),
+      mixPreview:()=>invoke("dub:mix-preview"),
+      edit:input=>invoke("dub:edit",input),
+      synth:input=>invoke("dub:synth",input),
+      preview:id=>invoke("dub:preview",id),
+      export:kind=>invoke("dub:export",kind),
+    }),
+    tts: Object.freeze({
+      config: () => invoke("tts:config"),
+      check: () => invoke("tts:check"),
+      save: (input) => invoke("tts:save", input),
+      voices: (provider,model) => invoke("tts:voices",provider,model),
+      googleVoices: () => invoke("tts:google-voices"),
+      sample: (locale,voice) => invoke("tts:sample",locale,voice),
+      import: () => invoke("tts:import"),
+      drop: (file) => invoke("tts:drop",webUtils.getPathForFile(file)),
+      generate: (input) => invoke("tts:generate", input),
+      export: (id) => invoke("tts:export", id),
+    }),
     pickFiles: (kind) => invoke("files:pick", kind),
     dropFiles: (files, kind) => {
       if (!Array.isArray(files) || !files.length)
@@ -30,6 +68,7 @@ contextBridge.exposeInMainWorld(
     reveal: (id) => invoke("files:reveal", id),
     chooseFolder: () => invoke("settings:folder"),
     saveSettings: (input) => invoke("settings:save", input),
+    testVideoKey: () => invoke("settings:test-video"),
     updates: Object.freeze({
       get: () => invoke("updates:get"),
       check: () => invoke("updates:check"),
