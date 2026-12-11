@@ -659,6 +659,7 @@ $("videoKeyTest").addEventListener("click",async()=>{
 $("settingsDialog").addEventListener("close", () => {
   $("apiKeyInput").value = "";
   $("ttsKey").value = "";
+  $("doubaoKey").value = "";
 });
 $("linkForm").addEventListener("submit", async (event) => {
   event.preventDefault();

@@ -130,7 +130,7 @@
       </div>
     </section>
     <section id="dubbingView" class="enhance-view" hidden>
-      <header class="tool-header"><div><button class="text-button toolbox-back" title="返回工具箱首页">← 返回首页</button><h1>视频翻译配音</h1></div><button id="dubSettings" class="button subtle" title="配置字幕配音和视频翻译配音的 API Key">设置</button></header>
+      <header class="tool-header"><div><button class="text-button toolbox-back" title="返回工具箱首页">← 返回首页</button><h1>视频翻译配音</h1></div><div class="header-actions"><button id="dubTheme" class="button subtle" title="切换明暗主题">切换主题</button><button id="dubSettings" class="button subtle" title="配置字幕配音和视频翻译配音的 API Key">设置</button></div></header>
       <div class="dub-layout">
         <aside class="panel task-panel dub-task-panel">
           <div class="panel-heading"><div><h2>视频任务 <span id="dubTaskCount" class="count">0</span></h2><p>添加视频，依次处理</p></div><span class="live-dot" title="任务记录保存在本机"></span></div>
@@ -140,31 +140,48 @@
           <div id="dubTasks" class="task-list dub-tasks" aria-label="视频翻译任务列表"></div>
           <div id="dubQueueSummary" class="queue-summary">任务记录自动保存</div>
           <div class="dub-batch">
-            <label>批量操作<select id="dubBatchAction"><option value="recognize">识别原声</option><option value="translate">翻译字幕</option><option value="synth">生成配音</option><option value="export:srt">导出 SRT</option><option value="export:wav">导出 WAV</option><option value="export:mp4">导出 MP4</option></select></label>
+            <label>批量操作<select id="dubBatchAction"><option value="recognize">识别原声</option><option value="ocr">识别画面字幕</option><option value="translate">翻译字幕</option><option value="synth">生成配音</option><option value="export:srt">导出 SRT</option><option value="export:wav">导出 WAV</option><option value="export:mp4">导出 MP4</option></select></label>
             <button id="dubBatch" class="button batch-button" title="按顺序处理勾选的视频，翻译和配音使用当前所选参数"><svg><use href="#i-play"/></svg>执行批量操作</button>
           </div>
         </aside>
         <main class="panel dub-editor">
           <div class="dub-editor-heading"><h2 id="dubSource">视频预览</h2><div class="view-switch" role="group" aria-label="切换预览"><button id="dubOriginal" class="active">原视频</button><button id="dubPreview">译声视频</button></div></div>
-          <div class="dub-preview-stage"><video id="dubVideo" controls preload="metadata"></video><div id="dubVideoEmpty" class="dub-video-empty"><svg><use href="#i-video"/></svg><p>添加视频后开始预览</p></div></div>
+          <div class="dub-preview-stage"><video id="dubVideo" controls preload="metadata"></video><div id="dubOcrOverlay" class="dub-ocr-overlay" hidden><div id="dubOcrRectangle" class="dub-ocr-rectangle"></div></div><div id="dubVideoEmpty" class="dub-video-empty"><svg><use href="#i-video"/></svg><p>添加视频后开始预览</p></div></div>
           <div class="dub-editor-heading"><h2>字幕校对</h2><span id="dubSummary" class="help-text"></span></div>
-          <ol id="dubSteps" class="dub-steps" aria-label="制作进度"><li>导入</li><li>翻译</li><li>配音</li><li>校对</li><li>导出</li></ol>
+          <ol id="dubSteps" class="dub-steps" aria-label="制作进度">
+            <li><span class="dub-step-icon"></span><strong>导入视频</strong><span class="dub-step-detail"></span></li>
+            <li><span class="dub-step-icon"></span><strong>译文生成</strong><span class="dub-step-detail"></span></li>
+            <li><span class="dub-step-icon"></span><strong>译文审查</strong><span class="dub-step-detail"></span></li>
+            <li><span class="dub-step-icon"></span><strong>配音生成</strong><span class="dub-step-detail"></span></li>
+            <li><span class="dub-step-icon"></span><strong>成片导出</strong><span class="dub-step-detail"></span></li>
+          </ol>
           <div id="dubFeedback" class="dub-feedback" data-kind="idle"><p id="dubStatus" role="status" aria-live="polite">导入视频后开始。</p><progress id="dubProgress" hidden></progress><button id="dubRetry" class="button subtle" hidden title="重试刚才失败的操作，复用已完成的结果">重试</button></div>
           <div class="dub-filters" aria-label="字幕筛选">
             <button type="button" data-dub-filter="all" aria-pressed="true" title="显示全部字幕">全部</button>
             <button type="button" data-dub-filter="pending" aria-pressed="false" title="显示还没有音频的字幕">待生成</button>
             <button type="button" data-dub-filter="over" aria-pressed="false" title="显示音频超时或字幕时间重叠的句子">时长超出</button>
             <button type="button" data-dub-filter="review" aria-pressed="false" title="显示未复核或有疑点的译文">待复核 / 疑点</button>
+            <button type="button" data-dub-filter="ocr" aria-pressed="false" title="显示画面字幕识别中需要核对的原文">原文待核对</button>
             <button type="button" data-dub-filter="error" aria-pressed="false" title="显示上次配音生成失败的句子">失败</button>
           </div>
           <div id="dubCues"></div>
         </main>
         <aside class="panel dub-sidebar dub-options">
-          <h2>处理设置</h2>
+          <h2>字幕来源</h2>
+          <label>原视频语言（原声识别）<select id="dubSourceLanguage" title="默认自动识别；已知原视频语种时可指定语言，提高原声识别准确率"><option value="auto">自动识别</option></select></label>
+          <p id="dubSpeechLanguageStatus" class="help-text dub-speech-language-status" role="status" aria-live="polite">识别原声后显示检测到的语种。</p>
           <div class="dub-actions"><button id="dubRecognize" class="button subtle">识别原声</button><button id="dubSrt" class="button subtle">导入原文 SRT</button></div>
+          <div class="dub-ocr-options">
+            <button id="dubOcr" class="button primary" title="自动识别视频画面中的硬字幕并生成字幕时间轴，无需原声">识别画面字幕</button>
+            <div class="dub-actions"><button id="dubOcrRegion" class="button subtle" title="在原视频预览中拖动框选字幕区域">框选区域</button><button id="dubOcrReset" class="button subtle" title="将识别区域恢复为视频底部 35%">恢复底部</button></div>
+            <label>识别精度<select id="dubOcrFps" title="字幕变化较快时使用精细识别，抽帧间隔更短"><option value="2">常规 · 每 0.5 秒</option><option value="4">精细 · 每 0.25 秒</option></select></label>
+            <p id="dubOcrHint" class="help-text">默认识别画面底部 35%</p>
+          </div>
           <h2>语言及配音</h2>
           <label>目标语言<select id="dubLocale"></select></label><button id="dubTranslate" class="button primary">翻译字幕</button>
           <button id="dubReview" class="button subtle">检查译文疑点</button>
+          <button id="dubCorrect" class="button subtle" title="根据审查结果修正全部有疑点的译文，并自动再次审查">修正全部问题译文</button>
+          <label>配音模型<select id="dubModel"><option value="gemini-3.8-flash-tts">Google 3.8 Flash TTS</option><option value="doubao-seed-tts-3.0">豆包语音合成 3.0</option></select></label>
           <label>音色<select id="dubVoice"></select></label><button id="dubAudition" class="button subtle">试听音色</button>
           <label>语速<select id="dubRate"><option value="-30">-30%</option><option value="-15">-15%</option><option value="0" selected>正常</option><option value="15">+15%</option><option value="30">+30%</option></select></label>
           <label>朗读风格<textarea id="dubStyle" rows="2" maxlength="500" placeholder="自然、亲切的商品讲解"></textarea></label>
@@ -182,7 +199,7 @@
     <section id="ttsView" class="enhance-view" hidden>
       <header class="tool-header">
         <div><button class="text-button toolbox-back">← 返回首页</button><h1>字幕配音</h1></div>
-        <button id="ttsSettings" class="button subtle">设置</button>
+        <div class="header-actions"><button id="ttsTheme" class="button subtle" title="切换明暗主题">切换主题</button><button id="ttsSettings" class="button subtle">设置</button></div>
       </header>
       <div class="enhance-layout">
         <aside class="panel enhance-tasks" id="ttsDropZone">
@@ -203,7 +220,7 @@
         <aside class="panel enhance-options">
           <h2>配音选项</h2>
 
-          <label id="ttsModelLabel">模型<select id="ttsModel"><option value="gemini-3.8-flash-tts">Gemini 3.8 Flash TTS</option><option value="gemini-2.5-pro-preview-tts">Gemini 2.5 Pro TTS</option></select></label>
+          <label id="ttsModelLabel">模型<select id="ttsModel"><option value="gemini-3.8-flash-tts">Gemini 3.8 Flash TTS</option><option value="gemini-2.5-pro-preview-tts">Gemini 2.5 Pro TTS</option><option value="doubao-seed-tts-3.0">豆包语音合成 3.0</option></select></label>
 
           <label>语言<select id="ttsLanguage"></select></label>
           <label>音色<select id="ttsVoice"></select></label>
@@ -659,10 +676,14 @@
         </div>
         <section class="update-section">
           <h3>字幕配音 / 视频翻译配音</h3>
-          <label for="ttsKey" class="field-label">API Key</label>
+          <label for="ttsKey" class="field-label">Google API Key（识别、翻译、配音）</label>
           <input id="ttsKey" type="password" autocomplete="off" spellcheck="false" placeholder="输入 API Key">
           <button id="ttsConnect" type="button" class="button subtle">保存并测试连接</button>
           <p id="ttsConnectionStatus" role="status" class="help-text"></p>
+          <label for="doubaoKey" class="field-label">豆包语音 API Key（配音）</label>
+          <input id="doubaoKey" type="password" autocomplete="off" spellcheck="false" placeholder="输入 API Key">
+          <button id="doubaoConnect" type="button" class="button subtle" title="发送一次短语音合成请求，验证豆包 API Key 和模型权限">保存并测试连接</button>
+          <p id="doubaoConnectionStatus" role="status" class="help-text"></p>
         </section>
         <section class="update-section" aria-label="软件更新">
           <div class="update-heading">

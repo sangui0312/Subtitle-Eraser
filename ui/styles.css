@@ -1719,10 +1719,22 @@ dialog::backdrop {
 .dub-check { display:flex; align-items:center; gap:6px; font-size:11px; margin:6px 0; color:var(--muted); }
 .dub-batch { display:grid; gap:6px; padding:8px; border:1px solid var(--line); border-radius:8px; }
 .dub-sidebar label,.dub-texts label { display:grid; gap:5px; }
+.dub-speech-language-status { margin:0; font-size:11px; line-height:1.5; overflow-wrap:anywhere; }
+.dub-speech-language-status[data-kind="warning"] { color:#c88b30; }
 .dub-sidebar audio { width:100%; }
 .dub-preview-stage { height:clamp(125px,22vh,220px); flex-shrink:0; background:#0b1020; border-radius:10px; overflow:hidden; display:grid; place-items:center; margin:10px 0 14px; position:relative; }
 .dub-preview-stage video { position:absolute; inset:0; width:100%; height:100%; min-height:0; object-fit:contain; }
 .dub-preview-stage video[hidden],.dub-video-empty[hidden] { display:none; }
+.dub-ocr-options { display:grid; gap:7px; padding:9px; border:1px solid var(--line); border-radius:8px; background:var(--soft); }
+.dub-ocr-options .help-text { margin:0; }
+.dub-ocr-options .dub-actions { gap:5px; }
+.dub-ocr-overlay { position:absolute; z-index:2; overflow:hidden; pointer-events:none; }
+.dub-ocr-overlay[hidden] { display:none; }
+.dub-ocr-overlay.drawing { pointer-events:auto; cursor:crosshair; touch-action:none; }
+.dub-ocr-rectangle { position:absolute; border:2px solid #32d5c5; background:rgba(50,213,197,.10); box-sizing:border-box; pointer-events:none; }
+.dub-ocr-overlay.drawing .dub-ocr-rectangle { box-shadow:0 0 0 1000px rgba(0,0,0,.25); }
+.dub-ocr-cue { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+.dub-ocr-warning { color:#c88b30; font-size:12px; margin:0; overflow-wrap:anywhere; }
 .dub-video-empty { color:#a3b0c5; display:grid; place-items:center; gap:7px; }
 .dub-video-empty svg { width:26px; height:26px; }
 #dubSource { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; min-width:0; }
@@ -1736,14 +1748,28 @@ dialog::backdrop {
 .dub-editor { display:flex; flex-direction:column; }
 .dub-editor #dubCues { flex:1; min-height:0; overflow:auto; margin-bottom:14px; }
 .dub-editor-heading { display:flex; justify-content:space-between; gap:10px; align-items:center; }
-.dub-steps { display:grid; grid-template-columns:repeat(5,1fr); list-style:none; padding:0; margin:12px 0; gap:6px; }
-.dub-steps li { padding:9px 6px; text-align:center; border-radius:7px; color:var(--muted); background:var(--soft); font-size:12px; border:1px solid var(--line); }
-.dub-steps li[data-state="current"] { color:var(--accent); background:var(--accent-soft); border-color:var(--accent); font-weight:700; }
+.dub-steps { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); list-style:none; padding:0; margin:12px 0; gap:4px; }
+.dub-steps li { display:grid; justify-items:center; position:relative; align-content:start; gap:5px; color:var(--muted); min-width:0; text-align:center; }
+.dub-steps li:not(:last-child)::after { content:""; position:absolute; top:12px; left:calc(50% + 17px); width:calc(100% - 30px); height:2px; background:var(--line); }
+.dub-steps li[data-state="done"]::after { background:var(--success); }
+.dub-step-icon { display:grid; place-items:center; width:26px; height:26px; border-radius:50%; border:1px solid var(--line); background:var(--soft2); font-size:12px; font-weight:700; z-index:1; }
+.dub-steps strong { font-size:11px; line-height:1.3; white-space:nowrap; }
+.dub-step-detail { font-size:10px; line-height:1.5; overflow-wrap:anywhere; }
+.dub-steps li[data-state="current"],.dub-steps li[data-state="working"] { color:var(--accent); }
+.dub-steps li[data-state="current"] .dub-step-icon,.dub-steps li[data-state="working"] .dub-step-icon { border-color:var(--accent); background:var(--accent-soft); }
 .dub-steps li[data-state="done"] { color:var(--success); }
+.dub-steps li[data-state="done"] .dub-step-icon { border-color:var(--success); background:var(--soft); }
+.dub-steps li[data-state="warning"] { color:#d99b38; }
+.dub-steps li[data-state="warning"] .dub-step-icon { border-color:#d99b38; }
+.dub-steps li[data-state="error"] { color:var(--danger); }
+.dub-steps li[data-state="error"] .dub-step-icon { border-color:var(--danger); background:var(--danger-soft); }
+.dub-review-actions { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+.dub-review-actions button { flex-shrink:0; }
 .dub-feedback { background:var(--soft); border:1px solid var(--line); border-radius:8px; padding:10px 12px; display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-bottom:10px; }
 .dub-feedback p { margin:0; flex:1; white-space:pre-wrap; overflow-wrap:anywhere; }
 .dub-feedback[data-kind="working"] { border-color:#5596da; color:#3f83cd; }
 .dub-feedback[data-kind="success"] { border-color:var(--success); color:var(--success); }
+.dub-feedback[data-kind="warning"] { border-color:#c88b30; color:#c88b30; }
 .dub-feedback[data-kind="error"] { border:1px solid var(--danger); color:var(--danger); background:var(--danger-soft); font-weight:600; }
 .dub-feedback progress { width:100%; height:8px; accent-color:var(--accent); }
 .dub-feedback [hidden] { display:none; }
@@ -1761,6 +1787,14 @@ dialog::backdrop {
 .dub-badge[data-kind="error"] { color:var(--danger); background:var(--danger-soft); }
 .dub-processing .dub-badge { color:#3f83cd; }
 .dub-cue-error { color:var(--danger); font-weight:600; overflow-wrap:anywhere; }
+.dub-cue-player { display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:9px 10px; border:1px solid var(--line); background:var(--card); border-radius:8px; }
+.dub-cue-player span { color:var(--muted); font-size:11px; }
+.dub-cue-player audio { width:100%; height:42px; }
+.dub-cue.dub-listening { border-left-color:var(--accent); outline:1px solid var(--accent); background:var(--accent-soft); }
+.dub-correct { justify-self:start; }
+.dub-previous { color:var(--muted); font-size:11px; border:1px solid var(--line); border-radius:6px; padding:7px; }
+.dub-previous summary { cursor:pointer; }
+.dub-previous p { margin:6px 0; overflow-wrap:anywhere; }
 .dub-empty { padding:36px 12px; text-align:center; color:var(--muted); }
 .dub-footer { display:grid; gap:8px; flex-shrink:0; border-top:1px solid var(--line); padding-top:10px; }
 .dub-footer p { margin:0; }

@@ -3,6 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { createHash } = require("node:crypto");
 const { writeJSON } = require("./store.cjs");
+const doubao=require("./doubao-tts.cjs");
 const locales = ["zh-TW","zh-HK","th-TH","id-ID","vi-VN","es-ES","es-MX","pt-BR","pt-PT","en-US","en-GB","ms-MY"];
 const googleModels = ["gemini-3.8-flash-tts", "gemini-2.5-pro-preview-tts"];
 const {voices:googleVoiceDetails, samples:sampleTexts, model:sampleModel} = require("./tts-samples.cjs");
@@ -33,14 +34,19 @@ function parseSrt(text) {
 }
 function register({handle,dialog,win,safeStorage,directory,fetcher = fetch}) {
   const googleFile = path.join(directory,"google-tts.json");
+  const doubaoFile = path.join(directory,"doubao-tts.json");
   const cache = new Map();
-  let googleKey = "";
+  let googleKey = "",doubaoKey="";
   try {
     const saved = JSON.parse(fs.readFileSync(googleFile,"utf8"));
     googleKey = safeStorage.decryptString(Buffer.from(saved.encrypted,"base64"));
   } catch {}
+  try{
+    const saved=JSON.parse(fs.readFileSync(doubaoFile,"utf8"));
+    doubaoKey=safeStorage.decryptString(Buffer.from(saved.encrypted,"base64"));
+  }catch{}
   let busy = false;
-  const publicConfig = () => ({googleHasKey:!!googleKey});
+  const publicConfig = () => ({googleHasKey:!!googleKey,doubaoHasKey:!!doubaoKey});
   async function googleRequest(endpoint, options = {}) {
     if (!googleKey) throw new Error("请先配置 Google API Key。");
     let response;
@@ -67,7 +73,15 @@ function register({handle,dialog,win,safeStorage,directory,fetcher = fetch}) {
   }
   handle("tts:config",publicConfig);
   handle("tts:google-voices",googleVoiceOptions);
-  handle("tts:sample",(locale,voice)=>{
+  handle("tts:doubao-voices",()=>doubao.voices);
+  handle("tts:sample",(locale,voice,provider="google")=>{
+    if(provider==="doubao"){
+      const selected=doubao.voices.find(v=>v.name===voice);
+      if(!selected||!Object.hasOwn(sampleTexts,locale))throw Error("无效的试听音色。");
+      const bytes=fs.readFileSync(path.join(__dirname,"doubao-samples",voice+".wav"));
+      if(bytes.length<=44||bytes.toString("ascii",0,4)!=="RIFF"||bytes.toString("ascii",8,12)!=="WAVE")throw Error("豆包试听文件无效。");
+      return {bytes,locale:selected.sampleLocale,model:doubao.model};
+    }
     if (!Object.hasOwn(sampleTexts,locale)||!Object.hasOwn(googleVoiceDetails,voice)) throw new Error("无效的试听音色。");
     const directory=path.join(__dirname,"tts-samples");
     const requested=path.join(directory,locale+"-"+voice+".wav");
@@ -80,13 +94,15 @@ function register({handle,dialog,win,safeStorage,directory,fetcher = fetch}) {
   });
   handle("tts:save",input => {
     if (busy) throw new Error("正在生成音频。");
-    if (input.provider !== "google") throw new Error("仅支持 Google 配音。");
-      const key = String(input.key||"").trim() || googleKey;
-      if (!key || key.length>4096 || /\s/.test(key)) throw new Error("Google API Key 格式无效。");
+    if (!["google","doubao"].includes(input.provider)) throw new Error("仅支持 Google 或豆包配音。");
+      const isDoubao=input.provider==="doubao";
+      const current=isDoubao?doubaoKey:googleKey;
+      const key = String(input.key||"").trim() || current;
+      if (!key || key.length>4096 || /\s/.test(key)) throw new Error("API Key 格式无效。");
       if (!safeStorage.isEncryptionAvailable()) throw new Error("无法使用 Windows 加密存储。");
-      writeJSON(googleFile,{encrypted:safeStorage.encryptString(key).toString("base64")});
-      if(googleKey!==key) cache.clear();
-      googleKey=key;
+      writeJSON(isDoubao?doubaoFile:googleFile,{encrypted:safeStorage.encryptString(key).toString("base64")});
+      if(current!==key) cache.clear();
+      if(isDoubao)doubaoKey=key;else googleKey=key;
       return publicConfig();
   });
   handle("tts:voices",async (provider,model) => {
@@ -101,7 +117,12 @@ function register({handle,dialog,win,safeStorage,directory,fetcher = fetch}) {
     if(!cues.length)throw new Error("未读取到有效字幕，请检查 SRT 格式和 UTF-8 编码。");
     return cues;
   }
-  handle("tts:check",async()=>{
+  handle("tts:check",async(provider="google")=>{
+    if(provider==="doubao"){
+      if(busy)throw Error("正在生成音频。");
+      busy=true;
+      try{await doubao.synthesize(fetcher,doubaoKey,{locale:"zh-TW",voice:doubao.voices[0].name,text:"你好",rate:0,style:""});return true;}finally{busy=false;}
+    }
     for(const model of ["gemini-3.5-transcribe","gemini-3.5-flash-lite","gemini-3.8-flash-tts"])await googleRequest("models/"+model);
     return true;
   });
@@ -113,7 +134,23 @@ function register({handle,dialog,win,safeStorage,directory,fetcher = fetch}) {
   handle("tts:drop",readSubtitle);
   const generate = async input => {
     const text=String(input.text||"").trim(), rate=Number(input.rate);
-    if (input.provider !== "google") throw new Error("仅支持 Google 配音。");
+    if (input.provider === "doubao"){
+      const {model,locale,voice}=input,style=String(input.style||"").trim();
+      if(!text||text.length>3000||model!==doubao.model||!locales.includes(locale)||!doubao.voices.some(v=>v.name===voice)||style.length>500||!Number.isFinite(rate)||rate< -50||rate>100)throw Error("请检查豆包的文案、音色和语速。");
+      if(busy)throw Error("正在生成音频。");
+      const id=createHash("sha256").update(JSON.stringify(["doubao",model,locale,voice,rate,style,text])).digest("hex");
+      let wav=cache.get(id),cached=!!wav;
+      if(!wav){
+        busy=true;
+        try{
+          const {pcm}=await doubao.synthesize(fetcher,doubaoKey,{text,locale,voice,rate,style});
+          wav=pcmToWav(pcm);cache.set(id,wav);
+          if(cache.size>40)cache.delete(cache.keys().next().value);
+        }finally{busy=false;}
+      }
+      return {id,bytes:wav,cached,characters:[...text].length};
+    }
+    if (input.provider !== "google") throw new Error("仅支持 Google 或豆包配音。");
       const {model,locale,voice}=input, style=String(input.style||"").trim();
       if (!text||text.length>3000||!googleModels.includes(model)||!locales.includes(locale)||!googleVoices.includes(voice)||style.length>500||!Number.isFinite(rate)||rate< -30||rate>30) throw new Error("请检查文案、语言、模型、音色和语速。");
       if (busy) throw new Error("正在生成音频。");

@@ -130,7 +130,7 @@ function handle(name, action) {
 
 let dubbing;
 function installIPC() {
-  const tts = require("./tts.cjs").register({ handle, dialog, win: () => win, safeStorage, directory: app.getPath("userData"), fetcher: (url, options) => net.fetch(url, options) });
+  const tts = require("./tts.cjs").register({ handle, dialog, win: () => win, safeStorage, directory: app.getPath("userData"), fetcher: smoke?require("../tests/dubbing-fixture.cjs").fetcher:(url, options) => net.fetch(url, options) });
   dubbing = require("./video-dubbing.cjs").register({handle,dialog,win:()=>win,directory:app.getPath("userData"),tts,report:value=>{if(win&&!win.isDestroyed())win.webContents.send("dub:progress",value);}});
   handle("updates:get", () => updates.getState());
   handle("updates:check", () => updates.check());

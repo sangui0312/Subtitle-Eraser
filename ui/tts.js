@@ -5,6 +5,7 @@
   const languages = {"zh-TW":"繁中 · 台湾国语","zh-HK":"繁中 · 香港粤语","th-TH":"泰语","id-ID":"印尼语","vi-VN":"越南语","es-ES":"西班牙语 · 西班牙","es-MX":"西班牙语 · 墨西哥","pt-BR":"葡萄牙语 · 巴西","pt-PT":"葡萄牙语 · 葡萄牙","en-US":"英语 · 美国","en-GB":"英语 · 英国","ms-MY":"马来语"};
   let cues=[], voices=[], selected=[], id=null, url=null, busy=false, duration=0;
   const model=()=>$("ttsModel").value;
+  const provider=()=>model()==="doubao-seed-tts-3.0"?"doubao":"google";
   let sampleUrl=null;
   function clearSample() {
     const player=$("ttsSampleAudio");
@@ -52,6 +53,16 @@
       $("ttsKey").value="";$("ttsKey").placeholder="已保存密钥";
       await api.check();
       message.textContent="连接成功";
+    }catch(error){message.textContent=error.message;}
+    finally{button.disabled=false;}
+  };
+  $("doubaoConnect").onclick=async()=>{
+    const button=$("doubaoConnect"),message=$("doubaoConnectionStatus");
+    button.disabled=true;message.textContent="正在测试语音合成…";
+    try{
+      await api.save({provider:"doubao",key:$("doubaoKey").value});
+      $("doubaoKey").value="";$("doubaoKey").placeholder="已保存密钥";
+      await api.check("doubao");message.textContent="连接成功";
     }catch(error){message.textContent=error.message;}
     finally{button.disabled=false;}
   };
@@ -116,15 +127,15 @@
   $("ttsAudition").onclick=()=>run(async()=>{
     clearSample();
     const sampleStatus=$("ttsSampleStatus");
-    if(!$("ttsVoice").value){sampleStatus.textContent="请选择 Google 音色。";return;}
+    if(!$("ttsVoice").value){sampleStatus.textContent="请选择音色。";return;}
     sampleStatus.textContent="正在读取内置试听…";
     try {
-      const result=await api.sample($("ttsLanguage").value,$("ttsVoice").value);
+      const result=await api.sample($("ttsLanguage").value,$("ttsVoice").value,provider());
       sampleUrl=URL.createObjectURL(new Blob([result.bytes],{type:"audio/wav"}));
       const player=$("ttsSampleAudio");
       player.src=sampleUrl;player.hidden=false;
       $("ttsAudio").pause();
-      sampleStatus.textContent="内置试听 · "+languages[result.locale]+" · 3.8 Flash · 0% 语速";
+      sampleStatus.textContent=(provider()==="doubao"?"官方音色样例 · ":"内置试听 · ")+(languages[result.locale]||"普通话")+(provider()==="doubao"?" · 豆包 3.0":" · 3.8 Flash · 0% 语速");
       await player.play().catch(()=>{sampleStatus.textContent+=" · 点击播放";});
     }catch(e){sampleStatus.textContent=e.message;}
   });
@@ -135,16 +146,23 @@
     const config=await api.config();
     $("ttsKey").placeholder=config.googleHasKey?"已保存密钥":"输入 API Key";
     $("ttsConnectionStatus").textContent=config.googleHasKey?"密钥已保存":"尚未配置密钥";
+    $("doubaoKey").placeholder=config.doubaoHasKey?"已保存密钥":"输入 API Key";
+    $("doubaoConnectionStatus").textContent=config.doubaoHasKey?"密钥已保存":"尚未配置密钥";
     status(config.googleHasKey?"可开始配音":"正式生成请前往设置填写 API Key");
   }
   $("ttsModel").onchange=()=>run(async()=>{
-    voices=await api.googleVoices();renderVoices();
+    const isDoubao=provider()==="doubao";
+    voices=isDoubao?await api.doubaoVoices():await api.googleVoices();renderVoices();invalidate();
+    const rate=$("ttsRate");rate.min=isDoubao?-50:-30;rate.max=isDoubao?100:30;rate.value=0;updateRate();
+    const labels=document.querySelectorAll(".tts-rate-scale span");
+    labels[0].textContent=isDoubao?"慢 -50%":"慢 -30%";labels[2].textContent=isDoubao?"快 +100%":"快 +30%";
+    $("ttsSampleHint").textContent=isDoubao?"内置样例来自官方音色列表（普通话或英语），无需联网。":"内置样本使用 3.8 Flash、正常语速，试听不消耗额度。";
     status("已切换模型，正式合成时使用所选模型。");
   });
   $("ttsAudio").onloadedmetadata=()=>{duration=$("ttsAudio").duration;timing();};
   $("ttsGenerate").onclick=()=>run(async()=>{
     invalidate();status("正在生成配音…");
-    const result=await api.generate({provider:"google",model:model(),locale:$("ttsLanguage").value,style:$("ttsStyle").value,text:$("ttsText").value,voice:$("ttsVoice").value,rate:$("ttsRate").value});
+    const result=await api.generate({provider:provider(),model:model(),locale:$("ttsLanguage").value,style:$("ttsStyle").value,text:$("ttsText").value,voice:$("ttsVoice").value,rate:$("ttsRate").value});
     id=result.id;url=URL.createObjectURL(new Blob([result.bytes],{type:"audio/wav"}));
     $("ttsAudio").src=url;status((result.cached?"已复用本次会话的音频":"生成完成")+" · "+result.characters+" 文本字符");
   });

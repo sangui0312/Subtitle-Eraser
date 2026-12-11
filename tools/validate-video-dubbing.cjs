@@ -17,6 +17,24 @@ app.whenReady().then(async()=>{
   const handlers=new Map(),handle=(name,action)=>handlers.set(name,action);
   const tts=register({directory:profile,safeStorage,handle,fetcher:(url,opts)=>net.fetch(url,opts)});
   if(!handlers.get("tts:config")().googleHasKey)throw Error("Missing test Key");
+  if(process.argv.includes("--correction")){
+    const correctionDir=path.join(root,"validation","video-translation-correction");
+    fs.mkdirSync(correctionDir,{recursive:true});
+    const sourceSrt=path.join(correctionDir,"source.srt");
+    fs.writeFileSync(sourceSrt,"1\n00:00:00,000 --> 00:00:06,000\n第二件半价，每人限购两件。\n","utf8");
+    dubbing.register({directory:correctionDir,handle,tts,win:()=>null,dialog:{showOpenDialog:async()=>({filePaths:[sourceSrt]})}});
+    await handlers.get("dub:drop")(fixture);
+    const initial=await handlers.get("dub:subtitles")();
+    const id=initial.cues[0].id;
+    await handlers.get("dub:edit")({id,field:"translated",value:"สินค้าทุกชิ้นลดครึ่งราคา"});
+    const reviewed=await handlers.get("dub:review")();
+    if(!reviewed.cues[0].review.length)throw Error("Incorrect promotion was not flagged");
+    const corrected=await handlers.get("dub:correct")(id);
+    const cue=corrected.cues[0];
+    if(!cue.beforeCorrection||cue.translated===cue.beforeCorrection.translated)throw Error("Correction not applied");
+    console.log(JSON.stringify({source:cue.text,previous:cue.beforeCorrection,corrected:cue.translated,review:cue.review}));
+    app.exit(0);return;
+  }
   await handlers.get("tts:check")();
   console.log("All three model connection checks passed");
   const sourceSrt=path.join(destination,"source.srt");

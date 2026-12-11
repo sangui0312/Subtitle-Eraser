@@ -39,4 +39,7 @@ function reviewInstruction(locale){
 function shorteningInstruction(locale){
   return translationRules(locale)+"\n任务：提供更短的同义本土化口播候选。保留原文和当前译文所表达的全部原文信息，不得省略卖点、条件或缩减信息范围。若不能安全缩短，返回空字符串。只返回 JSON 对象 {candidate}。";
 }
-module.exports={translationInstruction,reviewInstruction,shorteningInstruction};
+function correctionInstruction(locale){
+  return translationRules(locale)+"\n根据审校意见重新翻译有疑点的字幕。以原文为唯一事实依据，逐项检查现译文和审校意见；若审校意见有误，以原文为准。解决遗漏、误译、新增信息和不自然的当地表达。不得为迎合审校意见改变原意。返回 JSON 数组，每个输入 id 恰好一条 {id,translated}，只返回目标语言译文。";
+}
+module.exports={translationInstruction,reviewInstruction,shorteningInstruction,correctionInstruction};

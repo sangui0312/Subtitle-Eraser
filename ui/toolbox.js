@@ -478,7 +478,7 @@
     $("enhanceView").hidden = next !== "enhance";
     $("ttsView").hidden = next !== "tts";
     $("dubbingView").hidden = next !== "dubbing";
-    if(next !== "dubbing") { $("dubVideo").pause(); $("dubAudio").pause(); }
+    if(next !== "dubbing") { $("dubVideo").pause(); $("dubAudio").pause(); $("dubCueAudio")?.pause(); }
     if (next !== "tts") { $("ttsAudio").pause(); $("ttsSampleAudio").pause(); }
     if (next !== "subtitle") $("video").pause();
     if (next !== "enhance") $("enhanceVideo").pause();
@@ -502,7 +502,7 @@
     button.addEventListener("click", () => open("home"));
   for (const id of ["homeSettings", "enhanceSettings", "ttsSettings", "dubSettings"])
     $(id).addEventListener("click", () => $("settingsBtn").click());
-  for (const id of ["homeTheme", "enhanceTheme"])
+  for (const id of ["homeTheme", "enhanceTheme", "ttsTheme", "dubTheme"])
     $(id).addEventListener("click", () => $("themeBtn").click());
   $("enhanceVersion").addEventListener("change", (event) => {
     version = event.target.value;
