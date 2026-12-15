@@ -51,6 +51,75 @@ function setup(t, overrides = {}) {
   return { root, store, engine, client, calls };
 }
 
+test("batch imports validate all files before one save and one notification", (t) => {
+  const { engine, store, root } = setup(t);
+  const files = ["first.mp4", "second.mov"].map((name) => path.join(root, name));
+  for (const file of files) fs.writeFileSync(file, "fixture-video");
+  for (const kind of ["subtitle", "enhance"]) {
+    let saves = 0;
+    let changes = 0;
+    const originalSave = store.save.bind(store);
+    store.save = () => { saves++; originalSave(); };
+    engine.onChange = () => changes++;
+    const jobs = engine.addFiles(files, kind);
+    assert.equal(jobs.length, 2);
+    assert.equal(saves, 1);
+    assert.equal(changes, 1);
+    assert.ok(jobs.every((job) => job.kind === kind && job.state === "draft"));
+    const count = engine.tasks.length;
+    assert.throws(() => engine.addFiles([files[0], path.join(root, "missing.mp4")], kind));
+    assert.equal(engine.tasks.length, count);
+    assert.equal(saves, 1);
+    assert.equal(changes, 1);
+    store.save = originalSave;
+  }
+});
+
+test("copying regions is atomic, retains other options and rejects submitted or foreign jobs", (t) => {
+  const { engine, store } = setup(t);
+  const first = engine.addURL("https://example.com/a.mp4");
+  const second = engine.addURL("https://example.com/b.mp4");
+  const foreign = engine.addURL("https://example.com/c.mp4", "enhance");
+  engine.update(second.id, { mode: "Text", encodeMode: "Size" });
+  const patch = { selection: "region", rects: [{ top_left_x: 0, top_left_y: 0.1, bottom_right_x: 1, bottom_right_y: 0.8 }] };
+  const original = structuredClone(first.options);
+  assert.throws(() => engine.updateBatch([first.id, foreign.id], patch, "subtitle"), /当前工具/);
+  assert.deepEqual(first.options, original);
+  engine.patch(second, { state: "error", taskId: "existing" });
+  assert.throws(() => engine.updateBatch([first.id, second.id], patch, "subtitle"), /尚未提交/);
+  assert.deepEqual(first.options, original);
+  engine.patch(second, { taskId: null });
+  let saves = 0;
+  let changes = 0;
+  const originalSave = store.save.bind(store);
+  store.save = () => { saves++; originalSave(); };
+  engine.onChange = () => changes++;
+  engine.updateBatch([first.id, second.id, first.id], patch, "subtitle");
+  assert.equal(saves, 1);
+  assert.equal(changes, 1);
+  assert.equal(first.options.mode, "Subtitle");
+  assert.equal(second.options.mode, "Text");
+  assert.equal(second.options.encodeMode, "Size");
+  assert.deepEqual(second.options.rects, patch.rects);
+  assert.deepEqual(new Store(path.dirname(store.file)).data.tasks[0].options.rects, patch.rects);
+});
+
+test("batch enqueue rejects mixed tools and existing result records without queuing earlier jobs", (t) => {
+  const { engine } = setup(t);
+  const first = engine.addURL("https://example.com/a.mp4");
+  const foreign = engine.addURL("https://example.com/b.mp4", "enhance");
+  assert.throws(() => engine.enqueue([first.id, foreign.id]), /分别开始/);
+  assert.equal(first.state, "draft");
+  const recorded = engine.addURL("https://example.com/c.mp4");
+  engine.patch(recorded, { state: "error", taskId: "existing" });
+  assert.throws(() => engine.enqueue([first.id, recorded.id]), /已有处理记录/);
+  assert.equal(first.state, "draft");
+  engine.enqueue([first.id, first.id]);
+  assert.equal(first.state, "queued");
+  engine.cancelQueued(first.id);
+  assert.equal(first.state, "draft");
+});
+
 test("URL task submits v5 with one persistent client token and saves output", async (t) => {
   const { engine, calls, store } = setup(t);
   const task = engine.addURL("https://example.com/video.mp4");

@@ -39,6 +39,73 @@ let toastTimer;
 let dragDepth = 0;
 let actionPending = false;
 let importPending = false;
+let optionsPending = Promise.resolve();
+let keyPending = false;
+const checkedTasks = new Set();
+
+function unsubmitted(task) {
+  return task && editable.has(task.state) && !task.taskId && !task.resultURL && !task.cloudOutput && !task.outputPath;
+}
+function setupBatchControls() {
+  const toolbar = document.createElement("div");
+  toolbar.className = "batch-toolbar";
+  toolbar.innerHTML = '<label><input id="subtitleSelectAll" type="checkbox"> 全选待开始</label><span id="subtitleBatchCount" class="batch-count"></span>';
+  $("taskList").before(toolbar);
+  const controls = document.createElement("div");
+  controls.className = "preset-control";
+  controls.innerHTML = '<label for="subtitlePreset" class="field-label">常用预设</label><select id="subtitlePreset"><option value="">选择预设</option><option value="subtitle">底部字幕 · 自动识别</option><option value="text">画面文字 · 手动框选</option><option value="compact">底部字幕 · 小文件</option></select>';
+  document.querySelector('label[for="processingMode"]').before(controls);
+  const copy = document.createElement("div");
+  copy.id = "copyRegions";
+  copy.className = "preset-control";
+  copy.innerHTML = '<button id="copyRegionsBtn" type="button" class="button subtle" title="将当前选区按位置比例复制到勾选的待处理视频">复制选区到勾选视频</button><p class="help-text">按画面比例复制，请逐个核对选区。</p>';
+  $("regionList").after(copy);
+  const warning = document.createElement("div");
+  warning.id = "regionWarning";
+  warning.className = "region-warning";
+  warning.innerHTML = '<p id="regionWarningText"></p><button id="switchTextMode" type="button" class="text-button">切到画面文字模式（保留选区）</button>';
+  $("modeHelp").before(warning);
+  const feedback = document.createElement("p");
+  feedback.id = "selectionFeedback";
+  feedback.className = "selection-feedback";
+  feedback.setAttribute("aria-live", "polite");
+  $("videoFrame").append(feedback);
+  const outputSection = $("encodeMode").closest(".setting-section");
+  controls.after(outputSection);
+  installPresetCards("subtitlePreset", [["subtitle", "▤", "底部字幕"], ["text", "⌖", "画面文字"], ["compact", "▣", "小文件"]]);
+  $("subtitleSelectAll").addEventListener("change", (event) => {
+    for (const task of state.tasks.filter(unsubmitted)) {
+      if (event.target.checked) checkedTasks.add(task.id);
+      else checkedTasks.delete(task.id);
+    }
+    renderTasks();
+    renderSettings(current());
+  });
+  $("subtitlePreset").addEventListener("change", (event) => {
+    const preset = event.target.value;
+    if (!preset) return;
+    const patch = preset === "text"
+      ? { mode: "Text", selection: "region", modelVersion: "v5", encodeMode: "Quality", subtitleFilter: null }
+      : { mode: "Subtitle", selection: "auto", modelVersion: "v5", encodeMode: preset === "compact" ? "Size" : "Quality", subtitleFilter: null };
+    changeOptions(patch);
+    event.target.value = "";
+  });
+  $("switchTextMode").addEventListener("click", () => changeOptions({ mode: "Text" }));
+  $("copyRegionsBtn").addEventListener("click", async () => {
+    await optionsPending;
+    const task = current();
+    const ids = state.tasks.filter((item) => checkedTasks.has(item.id) && item.id !== task?.id && unsubmitted(item)).map((item) => item.id);
+    if (!task?.options.rects.length || !ids.length || actionPending) return;
+    if (!window.confirm(`将当前 ${task.options.rects.length} 个选区复制到勾选的 ${ids.length} 个视频？会替换它们的选区并启用手动框选，请逐个核对处理模式。`)) return;
+    actionPending = true;
+    render();
+    try {
+      await api.updateOptionsBatch(ids, { selection: "region", rects: task.options.rects }, "subtitle");
+      toast(`已复制到 ${ids.length} 个视频，请核对选区。`);
+    } catch (error) { toast(error.message, true); }
+    finally { actionPending = false; render(); }
+  });
+}
 
 function icon(name) {
   return `<svg aria-hidden="true"><use href="#i-${name}"/></svg>`;
@@ -82,6 +149,32 @@ async function perform(action) {
     return null;
   }
 }
+window.addEventListener("subtitle-select-task", (event) => {
+  if (state.tasks.some((task) => task.id === event.detail)) selectTask(event.detail);
+});
+function installPresetCards(id, items) {
+  const select = $(id);
+  select.classList.add("preset-native");
+  const cards = document.createElement("div");
+  cards.className = "preset-cards";
+  cards.setAttribute("role", "group");
+  cards.setAttribute("aria-label", "常用预设");
+  for (const [value, icon, title] of items) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.dataset.preset = value;
+    button.innerHTML = `<span aria-hidden="true">${icon}</span><span>${title}</span>`;
+    button.addEventListener("click", () => { select.value = value; select.dispatchEvent(new Event("change")); });
+    cards.append(button);
+  }
+  select.after(cards);
+}
+function syncPresetCards(id, active) {
+  for (const button of $(id).nextElementSibling.querySelectorAll("button")) {
+    button.disabled = $(id).disabled;
+    button.setAttribute("aria-pressed", String(button.dataset.preset === active));
+  }
+}
 function selectTask(id) {
   drawing = null;
   selectedRegion = null;
@@ -99,12 +192,15 @@ function receive(value) {
   render();
 }
 function renderTasks() {
+  for (const id of checkedTasks)
+    if (!state.tasks.some((task) => task.id === id && unsubmitted(task))) checkedTasks.delete(id);
   $("taskCount").textContent = state.tasks.length;
   $("taskList").innerHTML = state.tasks.length
     ? state.tasks
         .map(
           (task) => `
     <div class="task-item ${task.id === selectedId ? "selected" : ""}" data-task="${task.id}" role="button" tabindex="0" aria-label="${escapeHTML(task.name)}，${statuses[task.state] || task.state}" aria-pressed="${task.id === selectedId}">
+      ${unsubmitted(task) ? `<input class="task-check" type="checkbox" data-check-task="${task.id}" aria-label="勾选 ${escapeHTML(task.name)}" ${checkedTasks.has(task.id) ? "checked" : ""}>` : ""}
       <div class="task-thumb">${icon(task.state === "completed" ? "check" : "video")}</div>
       <div class="task-info"><span class="task-name" title="${escapeHTML(task.name)}">${escapeHTML(task.name)}</span><div class="task-subline"><span class="task-pill ${task.state}">${statuses[task.state] || "等待中"}</span><span>${task.duration ? time(task.duration) : task.sourceType === "local" ? `${(task.size / 1024 ** 2).toFixed(1)} MB` : "网络视频"}</span></div></div>
       ${removable.has(task.state) ? `<button class="remove-task" data-remove="${task.id}" title="移除任务记录" aria-label="移除任务记录">${icon("close")}</button>` : ""}
@@ -113,11 +209,17 @@ function renderTasks() {
         .join("")
     : '<div class="list-empty">这里会显示你的视频任务<br>也可以直接拖入视频文件</div>';
   const done = state.tasks.filter((task) => task.state === "completed").length;
-  const waiting = state.tasks.filter((task) => editable.has(task.state)).length;
+  const waiting = state.tasks.filter(unsubmitted).length;
   $("queueSummary").textContent = state.tasks.length
     ? `${done} 个已完成 · ${waiting} 个待开始`
     : "任务记录自动保存";
-  $("batchStartBtn").disabled = !waiting || actionPending;
+  $("batchStartBtn").disabled = !checkedTasks.size || actionPending;
+  $("batchStartBtn").title = actionPending ? "正在提交，请稍候" : !checkedTasks.size ? "请先勾选待开始的视频" : "开始已勾选的视频";
+  $("batchStartBtn").textContent = checkedTasks.size ? `开始勾选的 ${checkedTasks.size} 个视频` : "勾选视频后批量开始";
+  $("subtitleBatchCount").textContent = `已选 ${checkedTasks.size} / ${waiting}`;
+  $("subtitleSelectAll").checked = Boolean(waiting && checkedTasks.size === waiting);
+  $("subtitleSelectAll").disabled = !waiting || actionPending;
+  $("subtitleSelectAll").indeterminate = checkedTasks.size > 0 && checkedTasks.size < waiting;
 }
 function renderPreview(task) {
   if (currentView === "output" && !task?.outputPreview) currentView = "source";
@@ -130,8 +232,8 @@ function renderPreview(task) {
   $("videoFrame").hidden = !task;
   $("compareBtn").hidden = !task;
   $("compareBtn").textContent = task?.outputPreview
-    ? "双击预览 · 滑动对比 ↗"
-    : "双击放大预览 ↗";
+    ? "原片 / 成片对比 ↗"
+    : "放大预览 ↗";
   const key = task ? `${task.id}/${currentView}` : "";
   if (key !== previewKey) {
     previewKey = key;
@@ -183,6 +285,10 @@ function renderSettings(task) {
     subtitleFilter: null,
   };
   const locked = !task || !editable.has(task.state);
+  $("subtitlePreset").disabled = locked || actionPending;
+  syncPresetCards("subtitlePreset", config.mode === "Text" ? "text" : config.encodeMode === "Size" ? "compact" : "subtitle");
+  $("copyRegionsBtn").title = !checkedTasks.size ? "请先勾选其他待开始的视频" : !config.rects.length ? "请先绘制选区" : "按画面比例复制，请逐个核对";
+  $("copyRegionsBtn").disabled = actionPending || !config.rects.length || !state.tasks.some((item) => item.id !== task?.id && checkedTasks.has(item.id) && unsubmitted(item));
   $("processingMode").value = config.mode;
   $("processingMode").disabled = locked;
   $("processingModeHelp").textContent =
@@ -203,12 +309,19 @@ function renderSettings(task) {
   $("addRectBtn").disabled = locked || config.rects.length >= 20;
   $("addRectBtn").textContent = `新增区域（${config.rects.length}/20）`;
   $("regionList").hidden = config.selection !== "region";
+  $("copyRegions").hidden = config.selection !== "region" || !config.rects.length;
   $("regionList").innerHTML = config.rects
     .map(
-      (_rect, index) =>
-        `<div class="region-item ${selectedRegion === index ? "active" : ""}"><button data-region="${index}" ${locked ? "disabled" : ""}>区域 ${index + 1}</button>${locked ? "" : `<button data-delete-region="${index}" aria-label="删除区域 ${index + 1}">×</button>`}</div>`,
+      (rect, index) =>
+        `<div class="region-item ${selectedRegion === index ? "active" : ""}"><button data-region="${index}" ${locked ? "disabled" : ""}>区域 ${index + 1}${config.mode === "Subtitle" && rect.top_left_y < 0.5 ? rect.bottom_right_y <= 0.5 ? " · 无有效范围" : " · 仅下半部分有效" : ""}</button>${locked ? "" : `<button data-delete-region="${index}" aria-label="删除区域 ${index + 1}">×</button>`}</div>`,
     )
     .join("");
+  const affected = config.mode === "Subtitle" && config.selection === "region" && config.rects.some((rect) => rect.top_left_y < 0.5);
+  $("regionWarning").hidden = !task || config.mode !== "Subtitle";
+  $("selectionFeedback").hidden = !task || config.selection !== "region" || currentView !== "source";
+  $("selectionFeedback").textContent = config.mode === "Subtitle" ? affected ? "灰色区域不会处理 · 可切换画面文字模式" : "字幕模式仅处理下半画面中的字幕" : "画面文字模式 · 在原片拖动框选文字";
+  $("regionWarningText").textContent = affected ? "灰色部分位于画面上半部，字幕模式不会处理；下半部仍受字幕识别规则限制。" : "字幕模式只识别画面下半部分；上方文字、角标请使用画面文字模式。";
+  $("switchTextMode").disabled = locked;
   $("modeHelp").textContent =
     config.selection === "region"
       ? selectedRegion === null
@@ -420,17 +533,31 @@ function openSettings() {
       : "密钥通过 Windows 加密保存在本机。");
   $("clearKeyBtn").hidden = !state.hasKey && !state.credentialError;
   $("videoKeyStatus").textContent = state.hasKey?"密钥已保存":"尚未配置密钥";
+  $("videoKeyStatus").dataset.kind = "";
   $("settingsDialog").showModal();
 }
 async function changeOptions(patch) {
   const task = current();
   if (!task || !editable.has(task.state)) return;
-  const result = await perform(() =>
-    api.updateOptions(task.id, { ...task.options, ...patch }),
-  );
-  if (result === null) render();
+  const id = task.id;
+  const value = structuredClone(patch);
+  optionsPending = optionsPending.then(async () => {
+    const latest = state.tasks.find((item) => item.id === id);
+    if (!unsubmitted(latest)) return;
+    const config = { ...latest.options, ...value };
+    const result = await perform(async () => {
+      await api.updateOptions(id, config);
+      const updated = state.tasks.find((item) => item.id === id);
+      if (updated) updated.options = config;
+      return true;
+    });
+    if (result === null) render();
+  });
+  return optionsPending;
 }
 async function startTasks(ids) {
+  if (actionPending) return;
+  await optionsPending;
   if (actionPending) return;
   if (!state.hasKey) {
     openSettings();
@@ -440,6 +567,8 @@ async function startTasks(ids) {
     .map((id) => state.tasks.find((task) => task.id === id))
     .filter(Boolean);
   if (!jobs.length) return;
+  if (jobs.some((task) => !unsubmitted(task))) return;
+  if (jobs.length > 1 && !window.confirm(`即将开始字幕擦除，共 ${jobs.length} 个视频，按各自已保存参数依次处理。是否继续？`)) return;
   if (
     jobs.some(
       (task) =>
@@ -552,6 +681,11 @@ function renderOverlay() {
     }))
       selection.setAttribute(key, value);
     overlay.append(selection);
+    if (task.options.mode === "Subtitle" && rect.top_left_y < 0.5) {
+      const mask = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+      for (const [key, value] of Object.entries({ x, y, width, height: (Math.min(rect.bottom_right_y, 0.5) - rect.top_left_y) * box.height, fill: "#6b7280aa", "pointer-events": "none" })) mask.setAttribute(key, value);
+      overlay.append(mask);
+    }
     const label = document.createElementNS(
       "http://www.w3.org/2000/svg",
       "text",
@@ -629,32 +763,39 @@ document
   .forEach((button) =>
     button.addEventListener("click", () => button.closest("dialog").close()),
   );
-$("settingsForm").addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const input = { theme: state.settings.theme };
-  const value = $("apiKeyInput").value.trim();
-  if (value) input.newKey = value;
-  const saved = await perform(async () => {
-    await api.saveSettings(input);
-    return true;
-  });
-  if (saved) {
-    $("apiKeyInput").value = "";
-    $("settingsDialog").close();
-    toast("设置已保存。");
+$("settingsForm").addEventListener("keydown", event => {
+  if (event.key !== "Enter" || event.isComposing) return;
+  const connect = { ttsKey: "ttsConnect", doubaoKey: "doubaoConnect" }[event.target.id];
+  if (connect) {
+    event.preventDefault();
+    $(connect).click();
   }
 });
-$("videoKeyTest").addEventListener("click",async()=>{
-  const button=$("videoKeyTest"),status=$("videoKeyStatus");
-  button.disabled=true;status.textContent="正在测试连接…";
-  try{
-    const value=$("apiKeyInput").value.trim();
-    if(value)await api.saveSettings({theme:state.settings.theme,newKey:value});
-    $("apiKeyInput").value="";
-    await api.testVideoKey();
-    status.textContent="连接成功";
-  }catch(error){status.textContent=error.message;}
-  finally{button.disabled=false;}
+function setKeyPending(value) {
+  keyPending = value;
+  $("videoKeyTest").disabled = value;
+  $("apiKeyInput").disabled = value;
+  $("clearKeyBtn").disabled = value;
+}
+$("settingsForm").addEventListener("submit", async event => {
+  event.preventDefault();
+  if (keyPending) return;
+  const status = $("videoKeyStatus");
+  setKeyPending(true);
+  status.textContent = "正在测试连接…";
+  status.dataset.kind = "";
+  try {
+    await api.testVideoKey($("apiKeyInput").value.trim());
+    $("apiKeyInput").value = "";
+    $("apiKeyInput").placeholder = "已保存密钥，填写新值可更换";
+    $("savedKeyHint").textContent = "密钥通过 Windows 加密保存在本机。";
+    $("clearKeyBtn").hidden = false;
+    status.textContent = "连接成功，密钥已保存";
+    status.dataset.kind = "success";
+  } catch (error) {
+    status.textContent = error.message;
+    status.dataset.kind = "error";
+  } finally { setKeyPending(false); }
 });
 $("settingsDialog").addEventListener("close", () => {
   $("apiKeyInput").value = "";
@@ -670,6 +811,14 @@ $("linkForm").addEventListener("submit", async (event) => {
   }
 });
 $("taskList").addEventListener("click", async (event) => {
+  const checkbox = event.target.closest("[data-check-task]");
+  if (checkbox) {
+    if (checkbox.checked) checkedTasks.add(checkbox.dataset.checkTask);
+    else checkedTasks.delete(checkbox.dataset.checkTask);
+    renderTasks();
+    renderSettings(current());
+    return;
+  }
   const remove = event.target.closest("[data-remove]");
   if (remove) {
     await perform(() => api.remove(remove.dataset.remove));
@@ -679,7 +828,7 @@ $("taskList").addEventListener("click", async (event) => {
   if (item) selectTask(item.dataset.task);
 });
 $("taskList").addEventListener("keydown", (event) => {
-  if (!["Enter", " "].includes(event.key) || event.target.closest("button"))
+  if (!["Enter", " "].includes(event.key) || event.target.closest("button, input"))
     return;
   const item = event.target.closest("[data-task]");
   if (item) {
@@ -765,7 +914,7 @@ $("startBtn").addEventListener("click", primaryAction);
 $("batchStartBtn").addEventListener("click", () =>
   startTasks(
     state.tasks
-      .filter((task) => editable.has(task.state))
+      .filter((task) => unsubmitted(task) && checkedTasks.has(task.id))
       .map((task) => task.id),
   ),
 );
@@ -896,6 +1045,7 @@ $("selectionOverlay").addEventListener("pointercancel", () => {
   renderOverlay();
 });
 new ResizeObserver(renderOverlay).observe($("videoFrame"));
+setupBatchControls();
 
 document.addEventListener("dragenter", (event) => {
   if (window.toolbox?.mode !== "subtitle") return;

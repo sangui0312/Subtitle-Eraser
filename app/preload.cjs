@@ -8,7 +8,33 @@ async function invoke(channel, ...args) {
 contextBridge.exposeInMainWorld(
   "eraser",
   Object.freeze({
+    logs:Object.freeze({
+      read:filter=>invoke("logs:read",filter),
+      clear:()=>invoke("logs:clear"),
+      copy:row=>invoke("logs:copy",row),
+      export:filter=>invoke("logs:export",filter)
+    }),
     getState: () => invoke("workspace:get"),
+    markDrafts: (tool, pending) => ipcRenderer.send("workspace:drafts", tool, Boolean(pending)),
+    temporaryMedia: () => invoke("workspace:temporary-media"),
+    clearTemporaryMedia: () => invoke("workspace:clear-temporary-media"),
+    productVideo:Object.freeze({
+      pick:()=>invoke("product:pick"),
+      drop:files=>invoke("product:drop",Array.from(files,file=>webUtils.getPathForFile(file))),
+      folder:()=>invoke("product:folder"),
+      restore:()=>invoke("product:restore"),
+      save:rows=>invoke("product:save",rows),
+      preview:input=>invoke("product:preview",input),
+      open:id=>invoke("product:open",id),
+      export:input=>invoke("product:export",input),
+      reveal:id=>invoke("product:reveal",id),
+      remove:id=>invoke("product:remove",id),
+      onProgress:callback=>{
+        const listener=(_event,value)=>callback(value);
+        ipcRenderer.on("product:progress",listener);
+        return ()=>ipcRenderer.removeListener("product:progress",listener);
+      }
+    }),
     dubbing: Object.freeze({
       onProgress:callback=>{
         const listener=(_event,value)=>callback(value);
@@ -20,6 +46,7 @@ contextBridge.exposeInMainWorld(
       select:id=>invoke("dub:select",id),
       remove:id=>invoke("dub:remove",id),
       batch:input=>invoke("dub:batch",input),
+      stopBatch:()=>invoke("dub:stop-batch"),
       pick:()=>invoke("dub:pick"),
       drop:file=>invoke("dub:drop",webUtils.getPathForFile(file)),
       dropMany:files=>invoke("dub:drop-many",Array.from(files,file=>webUtils.getPathForFile(file))),
@@ -31,11 +58,16 @@ contextBridge.exposeInMainWorld(
       ocrSettings:input=>invoke("dub:ocr-settings",input),
       confirmOcr:id=>invoke("dub:ocr-confirm",id),
       removeOcr:id=>invoke("dub:ocr-remove",id),
+      languageVersion:locale=>invoke("dub:language-version",locale),
       translate:(locale,id)=>invoke("dub:translate",locale,id),
+      saveGlossary:text=>invoke("dub:save-glossary",text),
+      backTranslate:id=>invoke("dub:back-translate",id),
       review:id=>invoke("dub:review",id),
       correct:id=>invoke("dub:correct",id),
       fit:id=>invoke("dub:fit",id),
       applyFit:id=>invoke("dub:apply-fit",id),
+      pickMusic:()=>invoke("dub:pick-music"),
+      renderSettings:input=>invoke("dub:render-settings",input),
       mixPreview:()=>invoke("dub:mix-preview"),
       edit:input=>invoke("dub:edit",input),
       synth:input=>invoke("dub:synth",input),
@@ -46,7 +78,7 @@ contextBridge.exposeInMainWorld(
     tts: Object.freeze({
       config: () => invoke("tts:config"),
       check: provider => invoke("tts:check",provider),
-      save: (input) => invoke("tts:save", input),
+      testSave: input => invoke("tts:test-save", input),
       voices: (provider,model) => invoke("tts:voices",provider,model),
       googleVoices: () => invoke("tts:google-voices"),
       doubaoVoices: () => invoke("tts:doubao-voices"),
@@ -69,6 +101,7 @@ contextBridge.exposeInMainWorld(
     enhanceOutput: (id) => invoke("tasks:enhance-output", id),
     copyCloudOutput: (id) => invoke("tasks:copy-cloud-output", id),
     updateOptions: (id, value) => invoke("tasks:options", id, value),
+    updateOptionsBatch: (ids, patch, kind) => invoke("tasks:options-batch", ids, patch, kind),
     metadata: (id, value) => invoke("tasks:metadata", id, value),
     start: (ids) => invoke("tasks:start", ids),
     retry: (id) => invoke("tasks:retry", id),
@@ -77,7 +110,7 @@ contextBridge.exposeInMainWorld(
     reveal: (id) => invoke("files:reveal", id),
     chooseFolder: () => invoke("settings:folder"),
     saveSettings: (input) => invoke("settings:save", input),
-    testVideoKey: () => invoke("settings:test-video"),
+    testVideoKey: value => invoke("settings:test-video", value),
     updates: Object.freeze({
       get: () => invoke("updates:get"),
       check: () => invoke("updates:check"),

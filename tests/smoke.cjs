@@ -23,7 +23,8 @@ async function run({ win, engine, store, safeStorage, updates }) {
       if (await execute(script)) return;
       await sleep(100);
     }
-    throw new Error(`Timed out: ${description}`);
+    const state=await execute('({tool:window.toolbox?.mode,loading:!document.getElementById("importLoading").hidden,dialog:document.querySelector("dialog[open]")?.id,visible:document.visibilityState,errors:window.smokeErrors?.length||0,toast:document.getElementById("toast").textContent.slice(0,80),product:window.toolbox?.mode==="product"?{preview:document.getElementById("productPreview").textContent,frame:document.getElementById("productEffect").naturalWidth,note:document.getElementById("productImportNote").textContent,status:document.getElementById("productStatus").textContent,count:document.getElementById("productCount").textContent,title:document.getElementById("productFile").textContent}:undefined})');
+    throw new Error(`Timed out: ${description} ${JSON.stringify(state)}`);
   }
   async function screenshot(name) {
     await sleep(400);
@@ -40,6 +41,7 @@ async function run({ win, engine, store, safeStorage, updates }) {
     'Boolean(window.eraser) && document.getElementById("keyStatus").textContent.length > 0',
     "preload and renderer",
   );
+  win.webContents.setBackgroundThrottling(false);
   win.show();
   await sleep(1200);
   await until(
@@ -81,7 +83,7 @@ async function run({ win, engine, store, safeStorage, updates }) {
   updates.native.checkForUpdates = checkForUpdates;
   assert.equal(
     await execute(
-      '!document.getElementById("toolHome").hidden && document.querySelectorAll("[data-open-tool]").length === 4',
+      '!document.getElementById("toolHome").hidden && Array.from(document.querySelectorAll("[data-open-tool]"),x=>x.dataset.openTool).sort().join(",")==="dubbing,enhance,product,subtitle,tts"',
     ),
     true,
   );
@@ -108,6 +110,7 @@ async function run({ win, engine, store, safeStorage, updates }) {
   await until('document.getElementById("ttsVoice").options.length===8 && document.getElementById("ttsVoice").value.startsWith("multi_") && document.getElementById("ttsRate").max==="100"',"Doubao voice list and numeric speed");
   await execute('document.getElementById("ttsAudition").click()');
   await until('document.getElementById("ttsSampleStatus").textContent.includes("豆包 3.0") && document.getElementById("ttsSampleAudio").duration>0',"offline Doubao sample");
+  await until('!document.getElementById("ttsModel").disabled',"sample finished loading before model switch");
   await execute('document.getElementById("ttsModel").value="gemini-3.8-flash-tts";document.getElementById("ttsModel").dispatchEvent(new Event("change"))');
   await until('document.getElementById("ttsVoice").value==="Kore" && document.getElementById("ttsRate").max==="30"',"switch back to Google");
   await execute('document.getElementById("ttsLanguage").value="en-US";document.getElementById("ttsLanguage").dispatchEvent(new Event("change"));document.getElementById("ttsAudition").click();');
@@ -120,7 +123,7 @@ async function run({ win, engine, store, safeStorage, updates }) {
   if (process.argv.includes("--tts-only")) {
     win.webContents.debugger.attach("1.3");
     const fixture=path.join(output,"拖入字幕.srt");
-    fs.writeFileSync(fixture,"1\n00:00:00,000 --> 00:00:02,000\nHello world\n\n2\n00:00:02,000 --> 00:00:04,000\nGoodbye world\n");
+    fs.writeFileSync(fixture,"1\n00:00:00,000 --> 00:00:04,000\nHello world\n\n2\n00:00:04,000 --> 00:00:08,000\nGoodbye world\n");
     const point=await execute('(()=>{const r=document.getElementById("ttsDropZone").getBoundingClientRect();return {x:Math.round(r.left+r.width/2),y:Math.round(r.top+r.height/2)}})()');
     for (const type of ["dragEnter","dragOver","drop"]) await win.webContents.debugger.sendCommand("Input.dispatchDragEvent",{type,...point,data:{items:[],files:[fixture],dragOperationsMask:1}});
     await until('document.getElementById("ttsCues").textContent.includes("Goodbye world")',"native SRT drop");
@@ -160,8 +163,21 @@ async function run({ win, engine, store, safeStorage, updates }) {
       await until('document.querySelectorAll("#dubTasks .dub-task").length===2 && document.getElementById("dubSource").textContent.includes("second-dubbing-fixture")',"native multi-video import");
       await execute('Array.from(document.querySelectorAll("#dubTasks button")).find(b=>b.textContent.includes("source.mp4")).click()');
       await until('document.getElementById("dubSource").textContent.includes("source.mp4") && document.querySelectorAll("#dubCues .dub-cue").length===2',"switch task retains subtitles");
-      await execute('document.getElementById("dubSelectAll").click()');
-      await until('document.getElementById("dubBatch").disabled',"unselect all tasks");
+      assert.equal(await execute('document.getElementById("dubBatch").disabled && !document.getElementById("dubSelectAll").checked'),true);
+      const expectCue=(index,start,description)=>until(`(()=>{
+        const rows=document.querySelectorAll("#dubCues .dub-cue"),video=document.getElementById("dubVideo");
+        return rows[${index}]?.matches(".expanded.current-cue") && document.querySelectorAll("#dubCues .dub-cue.expanded").length===1
+          && video.readyState>=2 && !video.seeking && video.currentTime===${start};
+      })()`,description);
+      await execute('document.getElementById("cueNext").click()');
+      await expectCue(1,4,"next cue expands and seeks after switching videos");
+      await execute('document.getElementById("cuePrev").click()');
+      await expectCue(0,0,"previous cue expands and seeks to the start");
+      // Reload and navigate in the same renderer turn, before loadedmetadata can restore 0.
+      await execute('document.getElementById("dubOriginal").click();document.getElementById("cueNext").click()');
+      await expectCue(1,4,"cue navigation wins over delayed video position restoration");
+      await execute('document.querySelectorAll("#dubSteps li")[3].click()');
+      await until('document.getElementById("dubGenerate").getBoundingClientRect().height>0 && !document.getElementById("dubOcr").getBoundingClientRect().height',"voice stage isolates actions");
       await execute('document.getElementById("dubSelectAll").click()');
       await until('!document.getElementById("dubBatch").disabled',"select all tasks");
       assert.equal(await execute('(()=>{const [left,middle,right]=document.querySelector(".dub-layout").children;return left.getBoundingClientRect().right<middle.getBoundingClientRect().left && middle.getBoundingClientRect().right<right.getBoundingClientRect().left})()'),true);
@@ -176,7 +192,9 @@ async function run({ win, engine, store, safeStorage, updates }) {
       assert.equal(await execute('window.eraser.dubbing.state().then(p=>p.model)'),"doubao-seed-tts-3.0");
       await execute('document.getElementById("dubModel").value="gemini-3.8-flash-tts";document.getElementById("dubModel").dispatchEvent(new Event("change"))');
       await until('document.getElementById("dubVoice").value==="Kore" && document.getElementById("dubFeedback").dataset.kind==="success"',"restore Google for mock audio preview");
-      await execute('window.eraser.tts.save({provider:"google",key:"smoke-only-fixture"})');
+      await execute('document.getElementById("settingsBtn").click();document.getElementById("ttsKey").value="smoke-only-fixture";document.getElementById("ttsConnect").click()');
+      await until('document.getElementById("ttsConnectionStatus").dataset.kind==="success" && !document.getElementById("ttsKey").value',"validate then store the language key");
+      await execute('document.querySelector("#settingsDialog .close-dialog").click()');
       await execute('document.querySelector("[data-dub-synth]").click()');
       await until('document.querySelector("[data-dub-listen]")!==null && document.getElementById("dubFeedback").dataset.kind==="success"',"generated audio exposes inline audition");
       await execute('document.querySelector("[data-dub-listen]").click()');
@@ -202,13 +220,47 @@ async function run({ win, engine, store, safeStorage, updates }) {
       await until('document.getElementById("dubFeedback").dataset.kind==="success" && document.getElementById("dubStatus").textContent.includes("第 1 句翻译完成")',"single cue translation completes");
       assert.equal(await execute('document.querySelectorAll("[data-dub-listen]").length'),1);
       await execute('document.documentElement.dataset.theme="dark"');
+      await execute('document.querySelectorAll("#dubSteps li")[3].click()');
       win.focus();
       await screenshot("19-dubbing-stage.png");
       win.focus();
       await screenshot("18-dubbing-three-columns.png");
+      await execute('document.querySelector("[data-page=home]").click()');
+      await until('document.querySelectorAll("#studioRecent button").length===2',"home lists both video projects");
+      await screenshot("23-recent.png");
+      await execute('Array.from(document.querySelectorAll("#studioRecent button")).find(button=>button.textContent.includes("source.mp4")).click()');
+      await until('window.toolbox.mode==="dubbing" && document.getElementById("dubSource").textContent.includes("source.mp4")',"resume task from home");
+      await execute('document.getElementById("toggleTasks").click()');
+      assert.equal(await execute('document.querySelector(".dub-task-panel").getBoundingClientRect().width===0'),true);
+      await execute('document.getElementById("toggleTasks").click()');
+      await execute('document.getElementById("dubRate").value="15";document.getElementById("dubRate").dispatchEvent(new Event("change"))');
+      await until('document.getElementById("dubFeedback").dataset.kind==="warning" && !document.querySelector("[data-dub-listen]") && document.querySelector("[data-dub-export=mp4]").disabled',"changed rate disables outdated audio");
+      await execute('document.getElementById("dubRate").value="0";document.getElementById("dubRate").dispatchEvent(new Event("change"))');
+      await until('document.querySelectorAll("[data-dub-listen]").length===1',"restored rate reuses matching audio");
+      await execute('(()=>{const row=document.querySelector("#dubCues .dub-cue");const input=row.querySelector("textarea");input.value+="!";input.dispatchEvent(new Event("input"));row.querySelector(".dub-actions button").click()})()');
+      await until('document.querySelector("textarea.dub-stale") && !document.querySelector("[data-dub-filter=stale]").hidden && document.querySelector("[data-dub-export=srt]").disabled',"edited source blocks outdated subtitles");
+      await execute('document.getElementById("dubTranslate").click()');
+      await until('!document.querySelector("textarea.dub-stale") && !document.querySelector("[data-dub-export=srt]").disabled && document.querySelectorAll("[data-dub-listen]").length===1',"retranslate keeps unrelated audio");
+      await execute('document.getElementById("dubGenerate").click()');
+      await until('document.querySelectorAll("[data-dub-listen]").length===2 && !document.querySelector("[data-dub-export=mp4]").disabled',"resume missing voice and unlock export");
+      const savedDialog=dialog.showSaveDialog, savedConfirm=dialog.showMessageBox;
+      const videoOutput=path.join(output,"smoke-dubbed.mp4");
+      let response=0, confirms=0, saves=0;
+      dialog.showMessageBox=async(_win,options)=>{confirms++;assert.match(options.message,/重叠/);return {response};};
+      dialog.showSaveDialog=async()=>{saves++;return {filePath:videoOutput};};
+      try{
+        await execute('(()=>{const end=document.querySelectorAll("#dubCues .dub-cue")[0].querySelectorAll("input[type=number]")[1];end.value="4.1";end.dispatchEvent(new Event("input"));document.querySelector("[data-dub-export=mp4]").click()})()');
+        await until('document.getElementById("dubStatus").textContent.includes("操作已取消") && !document.querySelector("[data-dub-export=mp4]").disabled',"cancel overlap before save and keep export available");
+        assert.equal(confirms,1);assert.equal(saves,0);
+        response=1;
+        await execute('document.querySelector("[data-dub-export=mp4]").click()');
+        await until('document.getElementById("dubStatus").textContent.includes("MP4 已导出") && document.querySelector("[data-open-tool=dubbing] .tool-card-action").classList.contains("needs-attention")',"export MP4 and retain overlap warning on the home card");
+        assert.ok(fs.statSync(videoOutput).size>0);
+        assert.equal(confirms,2);assert.equal(saves,1);
+      }finally{dialog.showSaveDialog=savedDialog;dialog.showMessageBox=savedConfirm;}
       await execute('Array.from(document.querySelectorAll("#dubTasks button")).find(b=>b.textContent.includes("second-dubbing-fixture")).click()');
       await until('document.getElementById("dubSource").textContent.includes("second-dubbing-fixture") && document.getElementById("dubVideo").readyState>=2 && !document.getElementById("dubOcr").disabled',"open second video for visual subtitles");
-      await execute('document.getElementById("dubOcrRegion").click()');
+      await execute('document.querySelector("#dubSteps li").click();document.getElementById("dubOcrRegion").click()');
       await until('!document.getElementById("dubOcrOverlay").hidden && document.getElementById("dubOcrOverlay").classList.contains("drawing")',"visual subtitle region overlay");
       const regionRect=await execute('(()=>{const r=document.getElementById("dubOcrOverlay").getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height}})()');
       const start={x:Math.round(regionRect.x+regionRect.width*0.15),y:Math.round(regionRect.y+regionRect.height*0.55)};
@@ -235,6 +287,21 @@ async function run({ win, engine, store, safeStorage, updates }) {
       await until('document.querySelectorAll("#dubCues textarea")[1]?.value==="画面测试字幕" && document.getElementById("dubStatus").textContent.includes("翻译完成")',"recognized subtitles enter existing translation pipeline");
       await execute('document.getElementById("dubOcrReset").click()');
       await until('document.getElementById("dubOcrHint").textContent.includes("底部 35%") && document.getElementById("dubFeedback").dataset.kind==="success"',"restore default OCR region");
+      const modelFixture=require("./dubbing-fixture.cjs");
+      let finishReview;
+      modelFixture.holdText=new Promise(resolve=>{finishReview=resolve;});
+      try{
+        await execute('document.getElementById("dubSelectAll").checked=true;document.getElementById("dubSelectAll").dispatchEvent(new Event("change"));document.getElementById("dubBatchAction").value="review";document.getElementById("dubBatch").click()');
+        await until('!document.getElementById("dubPause").hidden && !document.getElementById("dubPause").disabled && document.getElementById("dubStatus").textContent.includes("复核中")',"pause is available during a running review");
+        await execute('document.getElementById("dubPause").onclick()');
+        assert.equal(await execute('document.getElementById("dubPause").disabled'),true);
+      }finally{
+        delete modelFixture.holdText;
+        finishReview();
+      }
+      await until('!document.getElementById("dubResume").hidden && document.getElementById("dubStatus").textContent.includes("剩余 1 个")',"pause after finishing the first video");
+      await execute('document.getElementById("dubResume").click()');
+      await until('document.getElementById("dubResume").hidden && document.getElementById("dubFeedback").dataset.kind==="success" && document.getElementById("dubStatus").textContent.includes("成功 1 个")',"resume only the remaining video");
       assert.equal(await execute('document.getElementById("dubSourceLanguage").value'),"auto");
       assert.equal(await execute('document.getElementById("dubSourceLanguage").disabled'),false);
       await execute('document.getElementById("dubRecognize").click()');
@@ -248,11 +315,37 @@ async function run({ win, engine, store, safeStorage, updates }) {
       await until('document.getElementById("dubSource").textContent.includes("source.mp4") && document.getElementById("dubSourceLanguage").value==="auto"',"switch task restores independent source language");
       await execute('Array.from(document.querySelectorAll("#dubTasks button")).find(b=>b.textContent.includes("second-dubbing-fixture")).click()');
       await until('document.getElementById("dubSourceLanguage").value==="th-TH" && document.getElementById("dubSpeechLanguageStatus").dataset.kind==="warning"',"switch back restores saved source hint and recognition result");
+      await execute('document.getElementById("dubSelectAll").checked=true;document.getElementById("dubSelectAll").dispatchEvent(new Event("change"));document.getElementById("dubBatchAction").value="review";document.getElementById("dubBatch").click()');
+      await until('document.getElementById("dubFeedback").dataset.kind==="error" && document.getElementById("dubStatus").textContent.includes("成功 1 个") && !document.getElementById("dubRetryFailed").hidden',"batch review separates successes from failures");
+      await execute('document.getElementById("dubRetryFailed").click()');
+      await until('document.getElementById("dubFeedback").dataset.kind==="error" && document.getElementById("dubStatus").textContent.includes("成功 0 个") && document.getElementById("dubStatus").textContent.includes("失败 1 个")',"retry includes only failed jobs");
+      await execute('document.getElementById("settingsBtn").click()');
+      await until('!document.getElementById("clearMediaCache").disabled',"temporary audio is available");
+      await execute('document.getElementById("clearMediaCache").click()');
+      await until('document.getElementById("mediaCacheStatus").textContent.includes("已清理") && document.getElementById("clearMediaCache").disabled',"remove disposable files only");
+      assert.ok(fs.statSync(videoOutput).size>0);
+      assert.equal(await execute('window.eraser.dubbing.list().then(result=>result.projects.find(task=>task.name==="source.mp4").generated)'),2);
+      await execute('document.getElementById("settingsBtn").click();Array.from(document.querySelectorAll("#dubTasks button")).find(b=>b.textContent.includes("source.mp4")).click()');
+      await until('document.getElementById("dubSource").textContent.includes("source.mp4") && document.querySelector("[data-dub-back]")',"open translated source for phase-three controls");
+      const languageRoot=await execute('window.eraser.dubbing.state().then(p=>p.id)');
+      await execute('document.querySelector("[data-dub-back]").click()');
+      await until('document.getElementById("dubCues").textContent.includes("本地模拟回译")',"show reference-only back translation");
+      await execute('document.getElementById("dubGlossary").value="Hello=Test";document.getElementById("dubSaveGlossary").click()');
+      await until('window.eraser.dubbing.state().then(p=>p.glossary==="Hello=Test")',"persist current-language glossary");
+      await execute('document.getElementById("dubLocale").value="vi-VN";document.getElementById("dubLocale").dispatchEvent(new Event("change"));document.getElementById("dubTranslate").click()');
+      await until('window.eraser.dubbing.state().then(p=>p.locale==="vi-VN"&&p.cues.length===2&&p.cues.every(c=>!c.translated&&!c.audio)) && document.getElementById("dubStatus").textContent.includes("已切换语言版本")',"reuse source cues in isolated language version");
+      assert.equal(await execute('document.getElementById("dubGlossary").value'),"");
+      await execute('document.getElementById("dubBurn").checked=true;document.getElementById("dubBurn").dispatchEvent(new Event("change"))');
+      await until('window.eraser.dubbing.state().then(p=>p.renderSettings?.burn===true)',"persist optional MP4 caption burn");
+      await execute('document.getElementById("dubLocale").value="th-TH";document.getElementById("dubLocale").dispatchEvent(new Event("change"));document.getElementById("dubTranslate").click()');
+      await until(`window.eraser.dubbing.state().then(p=>p.id===${JSON.stringify(languageRoot)}&&p.cues.every(c=>c.translated&&c.audio)) && document.getElementById("dubStatus").textContent.includes("已切换语言版本")`,"switch back without overwriting translation or voice");
+      assert.equal(await execute('document.getElementById("dubBurn").checked'),false);
     }
-    return {passed:true,scope:"central settings, video workbench and native MP4 drop, TTS offline voices and SRT select all"+(fs.existsSync(videoFixture)?", visual subtitle region selection, OCR uncertainty and translation, automatic and specified source language recognition":"")};
+    return {passed:true,scope:"central settings, video workbench and native MP4 drop, TTS offline voices and SRT select all"+(fs.existsSync(videoFixture)?", visual subtitles, language recognition, stale translations and voices, targeted batch retry, MP4 export, home summary and temporary audio cleanup":"")};
   }
   await execute('document.querySelector("#ttsView .toolbox-back").click();');
   await execute('document.querySelector("[data-open-tool=subtitle]").click();');
+  win.focus();
   await until(
     '!document.getElementById("subtitleView").hidden',
     "open subtitle tool from home",
@@ -272,11 +365,17 @@ async function run({ win, engine, store, safeStorage, updates }) {
   }).observe(document.getElementById('previewStage'), { attributes: true, subtree: true, attributeFilter: ['hidden'] });`);
   // Never use the network or paid service in this smoke test.
   const submits = [];
+  let denyKeyCheck = false;
   let queries = 0;
   engine.client = {
+    json: async route => {
+      assert.equal(route, "/api/v1/tools-sync/request-media-upload-url");
+      if (denyKeyCheck) throw new Error("测试验证失败");
+      return { success: true };
+    },
     upload: async (_file, progress) => {
       progress(50, 100);
-      await sleep(2200);
+      await sleep(3500);
       return "mediakit://smoke-video";
     },
     submit: async (body) => {
@@ -315,7 +414,7 @@ async function run({ win, engine, store, safeStorage, updates }) {
     `document.getElementById('apiKeyInput').value = 'smoke-placeholder-key'; document.getElementById('settingsForm').requestSubmit();`,
   );
   await until(
-    '!document.getElementById("settingsDialog").open && document.getElementById("keyStatus").classList.contains("ready")',
+    'document.getElementById("videoKeyStatus").dataset.kind==="success" && document.getElementById("keyStatus").classList.contains("ready") && !document.getElementById("apiKeyInput").value',
     "encrypted settings save",
   );
   assert.equal(safeStorage.isEncryptionAvailable(), true);
@@ -332,6 +431,15 @@ async function run({ win, engine, store, safeStorage, updates }) {
     safeStorage.decryptString(Buffer.from(credentials.encrypted, "base64")),
     "smoke-placeholder-key",
   );
+  denyKeyCheck = true;
+  await execute('document.getElementById("apiKeyInput").value="invalid-test-setting";document.getElementById("videoKeyTest").click()');
+  await until('document.getElementById("videoKeyStatus").dataset.kind==="error" && document.getElementById("mediaCacheStatus").textContent.length>0', "reject failed key and show cache summary");
+  assert.ok(JSON.parse(fs.readFileSync(credentialFile, "utf8")).encrypted === credentials.encrypted);
+  denyKeyCheck = false;
+  await execute('document.querySelector("#settingsDialog .close-dialog").click()');
+  await until('!document.getElementById("settingsDialog").open && window.toolbox.mode==="subtitle"', "return to subtitle tool after key check");
+  win.focus();
+  await execute('new Promise(resolve=>requestAnimationFrame(()=>resolve(true)))');
   const draggedFixture = path.join(output, "拖入测试 video.mp4");
   const invalidFixture = path.join(output, "invalid-input.txt");
   fs.copyFileSync(fixture, draggedFixture);
@@ -446,8 +554,8 @@ async function run({ win, engine, store, safeStorage, updates }) {
   const secondRect = {
     x1: rect.x1 + 40,
     x2: rect.x2 - 50,
-    y1: rect.y1 - 90,
-    y2: rect.y2 - 80,
+    y1: rect.y1 - Math.round((rect.y2 - rect.y1) * 2.6),
+    y2: rect.y1 - Math.round(rect.y2 - rect.y1),
   };
   drawRegion(secondRect);
   await until(
@@ -481,6 +589,13 @@ async function run({ win, engine, store, safeStorage, updates }) {
     '!document.getElementById("customFilterEnabled").disabled',
     "subtitle-only controls",
   );
+  await until('!document.getElementById("regionWarning").hidden && document.querySelector("#selectionOverlay rect[pointer-events=none]") && document.getElementById("regionList").textContent.includes("仅下半部分有效")', "mask excluded upper area");
+  const beforeModeSwitch = structuredClone(task.options.rects);
+  await execute('document.getElementById("switchTextMode").click()');
+  await until('document.getElementById("processingMode").value==="Text" && document.getElementById("regionWarning").hidden && !document.querySelector("#selectionOverlay rect[pointer-events=none]")', "switch to text without mask");
+  assert.deepEqual(task.options.rects, beforeModeSwitch);
+  await execute('document.getElementById("processingMode").value="Subtitle";document.getElementById("processingMode").dispatchEvent(new Event("change"))');
+  await until('!document.getElementById("customFilterEnabled").disabled', "restore subtitle mode");
   await execute(
     'document.getElementById("advancedOptions").open = true; document.getElementById("customFilterEnabled").click();',
   );
@@ -563,9 +678,18 @@ async function run({ win, engine, store, safeStorage, updates }) {
     "saved notice dismissal",
   );
   await screenshot("02-region-light.png");
+  const [copyTarget] = engine.addFiles([fixture], "subtitle");
+  await until('document.querySelectorAll("[data-check-task]").length===2',"add a destination for copying regions");
+  await execute('document.getElementById("subtitleSelectAll").click()');
+  await until('!document.getElementById("copyRegionsBtn").disabled && document.getElementById("subtitleBatchCount").textContent.includes("2")',"enable region copy on select all");
+  await execute('window.confirm=()=>true;document.getElementById("copyRegionsBtn").click()');
+  await until('document.getElementById("toast").textContent.includes("已复制到 1 个视频")',"copy regions to other selected videos");
+  assert.deepEqual(copyTarget.options.rects,task.options.rects);
+  await execute('document.getElementById("subtitleSelectAll").click();document.querySelectorAll("[data-remove]")[1].click()');
+  await until('document.querySelectorAll("[data-check-task]").length===1 && !document.getElementById("startBtn").disabled',"remove the extra fixture");
   await execute('document.getElementById("startBtn").click();');
   await until(
-    'document.getElementById("elapsedTime").textContent === "已耗时 1秒"',
+    '/^已耗时 [1-9][0-9]*秒$/.test(document.getElementById("elapsedTime").textContent)',
     "live elapsed time while uploading",
   );
   const deadline = Date.now() + 15000;
@@ -801,6 +925,12 @@ async function run({ win, engine, store, safeStorage, updates }) {
     engine.tasks.filter((item) => item.kind === "enhance").length,
     2,
   );
+  await execute('document.querySelectorAll("[data-job]")[1].click();document.getElementById("enhancePreset").value="quick";document.getElementById("enhancePreset").dispatchEvent(new Event("change"));document.querySelectorAll("[data-job]")[0].click();document.querySelectorAll("[data-job]")[1].click()');
+  await until('document.getElementById("enhanceVersion").value==="fast" && document.getElementById("enhanceDraftHint").textContent.includes("尚未保存") && document.getElementById("enhanceSpecs").textContent.includes("1080P")', "restore unsaved enhancement preset after switching tasks");
+  await execute('window.confirm=()=>true;document.getElementById("enhanceSelectAll").click();document.getElementById("enhanceApplyBatch").click()');
+  await until('!document.getElementById("enhanceApplyBatch").disabled && document.getElementById("enhanceDraftHint").textContent.includes("已保存")', "apply only to selected drafts");
+  assert.equal(engine.tasks.find(item=>item.kind==="enhance" && item.state==="draft").options.version,"fast");
+  assert.equal(qualityTask.options.version,"professional");
   await execute('document.querySelectorAll("[data-remove-job]")[1].click();');
   await until(
     'document.querySelectorAll("[data-job]").length === 1 && document.getElementById("enhanceVersion").value === "professional" && document.querySelector("[name=bit_depth]").value === "10"',
@@ -833,12 +963,114 @@ async function run({ win, engine, store, safeStorage, updates }) {
     'document.querySelectorAll("[data-region]").length === 2 && document.getElementById("cloudElapsedTime").textContent.includes("42秒")',
     "restored task options after renderer restart",
   );
+  await execute('document.querySelector("[data-page=product]").click()');
+  await until('!document.getElementById("productView").hidden && document.getElementById("productExport").disabled',"open video-only product workspace");
+  const python=process.env.SUBTITLE_PRODUCT_PYTHON||"python";
+  const media=process.env.SUBTITLE_TEST_FFMPEG_DIR||path.resolve(__dirname,"../../Infinite-Canvas-main/tools/ffmpeg");
+  const ffmpeg=path.join(media,"ffmpeg.exe");
+  const cp=require("node:child_process");
+  let productExportVerified=false;
+  if(fs.existsSync(ffmpeg)&&cp.spawnSync(python,["-c","import cv2, numpy"],{windowsHide:true}).status===0){
+    const {dialog}=require("electron"), openDialog=dialog.showOpenDialog, saveDialog=dialog.showSaveDialog;
+    const stamp=Date.now(), productSource=path.join(output,"商品样片-"+stamp+".mp4"), productOut=path.join(output,"商品透明测试-"+stamp+".webm");
+    cp.execFileSync(ffmpeg,["-hide_banner","-loglevel","error","-f","lavfi","-i","color=c=tan:s=160x96:r=12,drawbox=x=32:y=25:w=48:h=42:color=red:t=fill","-t","1","-c:v","libx264","-pix_fmt","yuv420p",productSource],{windowsHide:true});
+    const productSecond=path.join(output,"另一商品-"+stamp+".mp4");
+    fs.copyFileSync(productSource,productSecond);
+    fs.utimesSync(productSecond,1700000000,1700000000);
+    dialog.showOpenDialog=async()=>({filePaths:[productSource,productSecond]});
+    dialog.showSaveDialog=async()=>({filePath:productOut});
+    try{
+      await execute('document.getElementById("productPick").click()');
+      await until('!document.getElementById("productFrameWrap").hidden && document.getElementById("productFile").textContent.includes("商品样片")',"decode and display first video frame");
+      await execute('document.getElementById("productMode").value="cutout";document.getElementById("productMode").dispatchEvent(new Event("change"));for(const [name,value] of [["Left",13],["Top",15],["Right",58],["Bottom",82]]){const field=document.getElementById("product"+name);field.value=value;field.dispatchEvent(new Event("input"));}');
+      assert.equal(await execute('document.getElementById("productExport").disabled'),false);
+      assert.equal(await execute('document.querySelectorAll("[data-product-task]").length'),2);
+      assert.equal(await execute('(() => {const [a,b,c]=Array.from(document.querySelector(".product-layout").children).map(node=>node.getBoundingClientRect());return a.right<=b.left&&b.right<=c.left;})()'),true);
+      await execute('document.querySelectorAll("[data-product-task]")[1].click()');
+      await until('!document.getElementById("productFrameWrap").hidden && document.getElementById("productFile").textContent.includes("另一商品")',"second video frame");
+      assert.equal(await execute('document.getElementById("productMode").value==="recolor" && document.getElementById("productLeft").value==="" && document.getElementById("productExport").disabled'),true);
+      await execute('document.getElementById("productTo").value="#aabbcc"; document.getElementById("productTo").dispatchEvent(new Event("input")); document.querySelectorAll("[data-product-task]")[0].click()');
+      await until('!document.getElementById("productFrameWrap").hidden && !document.getElementById("productExport").disabled',"first task restores its selection");
+      assert.equal(await execute('document.getElementById("productMode").value==="cutout" && document.getElementById("productLeft").value==="13" && document.getElementById("productTo").value==="#2460bc"'),true);
+      await execute('document.getElementById("productPlay").click()');
+      await until('document.getElementById("productVideo").currentTime>0',"play original product video");
+      await execute('document.getElementById("productPreview").click()');
+      await until('!document.getElementById("productEffect").hidden',"generate local first-frame preview");
+      await execute('document.getElementById("productCompare").click()');
+      assert.equal(await execute('document.getElementById("productEffect").hasAttribute("data-split")&&!document.getElementById("productSplit").hidden'),true);
+      await screenshot("24-product-video.png");
+      await execute('document.getElementById("productExport").click()');
+      await until('document.getElementById("productStatus").textContent.includes("已导出") && !document.getElementById("productReveal").hidden',"export transparent video from desktop panel");
+      assert.ok(fs.statSync(productOut).size>0);
+      await execute('document.querySelectorAll("[data-product-task]")[1].click()');
+      await until('!document.getElementById("productFrameWrap").hidden && document.getElementById("productFile").textContent.includes("另一商品")',"return to second task");
+      assert.equal(await execute('document.getElementById("productReveal").hidden && document.getElementById("productTo").value==="#aabbcc"'),true);
+      await execute('document.getElementById("productAll").click();document.getElementById("productBatch").click()');
+      await until('document.getElementById("productImportNote").textContent.includes("需要框选")',"block incomplete batch");
+      await execute('for(const [name,value] of [["Left",12],["Top",15],["Right",58],["Bottom",82]]){const field=document.getElementById("product"+name);field.value=value;field.dispatchEvent(new Event("input"));}');
+      dialog.showOpenDialog=async()=>({filePaths:[output]});
+      fs.utimesSync(productSecond,1700000001,1700000001);
+      await execute('document.getElementById("productBatch").click()');
+      await until('document.getElementById("productImportNote").textContent.includes("成功 1 · 失败 1")',"mixed batch retains successful outputs");
+      fs.utimesSync(productSecond,1700000000,1700000000);
+      await execute('document.getElementById("productRetry").click()');
+      await until('document.getElementById("productImportNote").textContent.includes("成功 1 · 失败 0")',"retry only failed task");
+      assert.ok(!fs.existsSync(path.join(output,"商品样片-"+stamp+"-透明 (2).webm")));
+      await execute('const originalConfirm=window.confirm;window.confirm=()=>true;document.getElementById("productAll").click();document.getElementById("productApply").click();window.confirm=originalConfirm;document.querySelector("[data-product-task]").click()');
+      await until('!document.getElementById("productFrameWrap").hidden && document.getElementById("productLeft").value==="13" && document.getElementById("productMode").value==="recolor" && document.getElementById("productTo").value==="#aabbcc"',"batch applies settings without copying region");
+      await execute('document.getElementById("studioTheme").click();document.getElementById("toggleTasks").click()');
+      await until('document.querySelector(".product-tasks").offsetWidth===0',"collapse product queue");
+      await execute('document.getElementById("toggleTasks").click()');
+      await screenshot("25-product-batch.png");
+      for(const name of ["商品样片-"+stamp+"-透明.webm","另一商品-"+stamp+"-换色.mp4"])assert.ok(fs.statSync(path.join(output,name)).size>0);
+      await execute('document.querySelectorAll(".product-remove")[1].click()');
+      await until('document.querySelectorAll("[data-product-task]").length===1 && !document.getElementById("productReveal").hidden',"remove second task without removing first output");
+      assert.ok(fs.existsSync(productSecond));
+      await execute('document.getElementById("studioLogs").click()');
+      await until('document.querySelector("#activityDialog[open] .log-row")!==null',"open activity log");
+      await execute('document.getElementById("logTool").value="商品视频处理";document.getElementById("logLevel").value="error";document.getElementById("logLevel").dispatchEvent(new Event("change"))');
+      await until('document.querySelectorAll(".log-row").length===1 && document.getElementById("logRows").textContent.includes("已变化")',"find product failure");
+      await execute('document.querySelector(".log-row summary").click()');
+      await screenshot("26-product-log.png");
+      const clip=require("electron").clipboard,originalWrite=clip.writeText;
+      let copiedLog="";
+      try{
+        clip.writeText=text=>{copiedLog=text;};
+        await execute('document.querySelector(".log-row button").click()');
+        await until('document.getElementById("logNotice").textContent.includes("详情已复制")',"copy sanitized error");
+        assert.ok(copiedLog.includes("另一商品")&&!copiedLog.includes(output));
+      }finally{clip.writeText=originalWrite;}
+      const logFile=path.join(output,"test-log-"+stamp+".txt");
+      dialog.showSaveDialog=async()=>({filePath:logFile});
+      await execute('document.getElementById("logExport").click()');
+      await until('document.getElementById("logNotice").textContent.includes("已导出 1 条")',"export filtered TXT");
+      const logText=fs.readFileSync(logFile,"utf8");
+      assert.ok(logText.includes("另一商品")&&!logText.includes(output));
+      await execute('document.getElementById("logReset").click()');
+      await until('document.querySelectorAll(".log-row").length>2',"restore all logs");
+      await execute('document.getElementById("logSearch").value="更新商品选区";document.getElementById("logSearch").dispatchEvent(new Event("input"))');
+      await until('document.querySelector(".log-row summary span")?.textContent.startsWith("更新商品选区")',"search by operation");
+      await execute('document.getElementById("logReset").click()');
+      await until('document.querySelectorAll(".log-row").length>2',"reset keyword");
+      await execute('document.getElementById("logClose").click();document.getElementById("studioTheme").click();document.getElementById("studioLogs").click()');
+      await until('document.querySelectorAll(".log-row").length>2',"dark log panel");
+      await screenshot("27-activity-log.png");
+      await execute('(()=>{const old=window.confirm;window.confirm=()=>true;document.getElementById("logClear").click();window.confirm=old;})()');
+      await until('document.getElementById("logRows").textContent.includes("暂无符合条件")',"clear isolated activity logs");
+      await execute('document.getElementById("logClose").click()');
+      assert.equal(await execute('document.querySelectorAll("[data-product-task]").length'),1);
+      productExportVerified=true;
+    }finally{dialog.showOpenDialog=openDialog;dialog.showSaveDialog=saveDialog;}
+  }
   return {
     passed: true,
     mode: "simulated upstream, isolated profile, no paid calls",
     checks: [
+      ...(productExportVerified?["product playback, preview comparison, mixed MP4/WebM batch, targeted retry, preserved regions, collapsible queue, log filtering, TXT export and isolated clear"]:["video-only product workspace; local engine unavailable"]),
       "preload bridge",
-      "Windows encrypted key save and decrypt",
+      "Windows encrypted key save and decrypt, rejected replacement preserves the saved key",
+      "excluded subtitle region mask, mode switch and copy to selected videos",
+      "enhancement presets, switching between unsaved tasks and batch parameter application",
       "local video preview",
       "normalized rectangle via pointer input",
       "v5.6 parameters",

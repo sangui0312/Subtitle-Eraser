@@ -202,7 +202,7 @@ class Engine {
     Object.assign(task, values, { updatedAt: Date.now() });
     this.commit();
   }
-  add(source, name, kind = "subtitle") {
+  createTask(source, name, kind = "subtitle") {
     if (!["subtitle", "enhance"].includes(kind))
       throw new Error("工具类型无效。");
     const task = {
@@ -220,6 +220,10 @@ class Engine {
       error: "",
       progress: null,
     };
+    return task;
+  }
+  add(source, name, kind = "subtitle") {
+    const task = this.createTask(source, name, kind);
     this.tasks.push(task);
     this.commit();
     return task;
@@ -233,7 +237,12 @@ class Engine {
       source: localSource(file, kind),
       name: path.basename(file),
     }));
-    return checked.map((item) => this.add(item.source, item.name, kind));
+    const tasks = checked.map((item) =>
+      this.createTask(item.source, item.name, kind),
+    );
+    this.tasks.push(...tasks);
+    this.commit();
+    return tasks;
   }
   addURL(value, kind = "subtitle") {
     if (typeof value !== "string" || value.length > 12000)
@@ -268,6 +277,26 @@ class Engine {
       error: "",
     });
   }
+  updateBatch(ids, patch, kind) {
+    if (!["subtitle", "enhance"].includes(kind))
+      throw new Error("请选择有效的工具类型。");
+    if (!Array.isArray(ids) || !ids.length || ids.length > 100)
+      throw new Error("请勾选 1 至 100 个未提交的视频。");
+    const jobs = [...new Set(ids)].map((id) => this.task(id));
+    const configs = jobs.map((task) => {
+      if ((task.kind || "subtitle") !== kind)
+        throw new Error("只能批量修改当前工具的视频。");
+      if (!EDITABLE.has(task.state) || task.taskId || task.resultURL || task.cloudOutput || task.outputPath)
+        throw new Error("只能批量修改尚未提交的视频。");
+      const input = { ...task.options, ...patch };
+      return kind === "enhance" ? enhanceOptions(input) : options(input);
+    });
+    jobs.forEach((task, index) => {
+      Object.assign(task, { options: configs[index], error: "", updatedAt: Date.now() });
+    });
+    this.commit();
+    return jobs.map((task) => task.id);
+  }
   metadata(id, { duration, width, height }) {
     const task = this.task(id);
     if (
@@ -291,9 +320,11 @@ class Engine {
     if (!this.hasKey()) throw new Error("请先在设置中填写 API Key。");
     if (!Array.isArray(ids) || !ids.length)
       throw new Error("请先添加待处理视频。");
-    const jobs = ids.map((id) => this.task(id));
+    const jobs = [...new Set(ids)].map((id) => this.task(id));
+    if (new Set(jobs.map((task) => task.kind || "subtitle")).size > 1)
+      throw new Error("请分别开始字幕擦除与画质增强任务。");
     for (const task of jobs) {
-      if (!EDITABLE.has(task.state))
+      if (!EDITABLE.has(task.state) || task.taskId || task.resultURL || task.cloudOutput || task.outputPath)
         throw new Error("所选任务已有处理记录，请使用恢复查询或重试下载。");
       if (task.kind === "enhance") {
         const config = enhanceOptions(task.options);

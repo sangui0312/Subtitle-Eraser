@@ -1,6 +1,6 @@
 {
   "name": "subtitle-eraser",
-  "version": "1.4.1",
+  "version": "1.5.0",
   "private": true,
   "description": "Desktop video subtitle removal, enhancement and multilingual dubbing toolbox",
   "author": "Subtitle Eraser",
@@ -27,6 +27,7 @@
     "productName": "SubtitleEraser",
     "beforePack": "tools/check-installer.cjs",
     "asar": true,
+    "asarUnpack": ["app/product-video.py"],
     "directories": {
       "output": "dist"
     },

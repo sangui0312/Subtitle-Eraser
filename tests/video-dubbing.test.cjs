@@ -9,6 +9,137 @@ const {register,groupWords,srtTime}=require("../app/video-dubbing.cjs");
 const {translationInstruction,reviewInstruction}=require("../app/translation-prompts.cjs");
 const {samples}=require("../app/tts-samples.cjs");
 const {sourceLanguageOptions,summarizeSpeechLanguages}=require("../app/source-languages.cjs");
+const {localTranslationIssues}=require("../app/dubbing-checks.cjs");
+
+function seededProjects(t,count=1,cueCount=1,request=async()=>{throw Error("Unexpected model request");}){
+  const directory=fs.mkdtempSync(path.join(os.tmpdir(),"video-dub-state-"));
+  t.after(()=>fs.rmSync(directory,{recursive:true,force:true}));
+  const root=path.join(directory,"video-dubbing");
+  fs.mkdirSync(root,{recursive:true});
+  const projects=Array.from({length:count},(_,index)=>{
+    const source=path.join(directory,"source-"+index+".mp4");
+    fs.writeFileSync(source,"test fixture");
+    const project={id:"project-"+index,source,name:path.basename(source),duration:100,locale:"th-TH",voice:"Kore",rate:0,style:"",cues:Array.from({length:cueCount},(_,cueIndex)=>({id:"cue-"+index+"-"+cueIndex,start:cueIndex*2,end:cueIndex*2+1,text:"Source "+cueIndex,translated:"Old "+cueIndex,audio:null})),output:null};
+    fs.mkdirSync(path.join(root,project.id));
+    return project;
+  });
+  const manifest=path.join(root,"projects.json");
+  fs.writeFileSync(manifest,JSON.stringify({schema:2,selectedId:projects[0].id,projects}));
+  const handlers=new Map();
+  const options={directory,handle:(name,handler)=>handlers.set(name,handler),win:()=>null,dialog:{},tts:{googleRequest:async(_endpoint,input)=>{
+    const body=JSON.parse(input.body);
+    const data=await request(JSON.parse(body.contents[0].parts[0].text),body.systemInstruction.parts[0].text);
+    return {candidates:[{content:{parts:[{text:JSON.stringify(data)}]}}]};
+  },generate:async()=>{throw Error("Unexpected audio generation");}}};
+  const api=register(options);
+  return {handlers,options,api,projects,manifest,directory};
+}
+
+test("local checks compare independent numbers, quantity pairs, currency, units and model tokens",()=>{
+  for(const [source,target] of [["10","100"],["2件","20 pieces"],["10元 100毫升","100元 10ml"],["10美元","10欧元"],["10厘米","10mm"],["A10 IP68","A100 IP680"]]){
+    assert.ok(localTranslationIssues(source,target).length,source+" / "+target);
+  }
+  for(const [source,target] of [["10千克","10 kg"],["十千克","10 kg"],["10kg","10 kg"],["1.5kg","1.5 kg"],["10厘米","10 เซนติเมตร"],["10升","10 lít"],["10克","10 gramos"],["十个","10 pieces"],["USD 10","10 dollars"],["10 mm","10mm"],["小米 元气 这个 条件 产品升级","Xiaomi vitality this condition upgrade"]]){
+    assert.deepEqual(localTranslationIssues(source,target),[],source+" / "+target);
+  }
+});
+
+test("market decimal commas preserve price and weight, ambiguous thousands are flagged",()=>{
+  for(const locale of ["es-ES","pt-BR","pt-PT","id-ID","vi-VN"]){
+    assert.deepEqual(localTranslationIssues("1.5千克 9.99欧元","1,5 kg 9,99 €",locale),[]);
+    assert.ok(localTranslationIssues("1.5千克","15 kg",locale).length);
+    assert.ok(localTranslationIssues("1.500千克","1,500 kg",locale).length);
+    assert.ok(localTranslationIssues("1.5千克 9.99欧元","9,99 kg 1,5 €",locale).length);
+  }
+  assert.ok(localTranslationIssues("1.5千克","1,5 kg","en-US").length);
+});
+
+test("source edits block stale synthesis and export, full translation repairs only stale and missing cues",async t=>{
+  const translatedIds=[];
+  const {handlers}=seededProjects(t,1,3,async input=>{translatedIds.push(...input.map(cue=>cue.id));return input.map(cue=>({id:cue.id,translated:cue.text+" translated"}));});
+  const original=handlers.get("dub:state")();
+  await handlers.get("dub:edit")({id:original.cues[0].id,field:"text",value:"Updated source"});
+  await handlers.get("dub:edit")({id:original.cues[1].id,field:"translated",value:""});
+  assert.equal(original.cues[0].translationStale,true);
+  assert.equal(original.cues[0].translated,"Old 0");
+  await assert.rejects(handlers.get("dub:synth")({id:original.cues[0].id,voice:"Kore",rate:0,style:""}),/待重译/);
+  await assert.rejects(handlers.get("dub:review")(original.cues[0].id),/待重译/);
+  await assert.rejects(handlers.get("dub:export")("srt"),/目标字幕/);
+  const repaired=await handlers.get("dub:translate")("th-TH");
+  assert.deepEqual(translatedIds,[original.cues[0].id,original.cues[1].id]);
+  assert.equal(repaired.cues[0].translationStale,false);
+  assert.equal(repaired.cues[2].translated,"Old 2");
+  await handlers.get("dub:edit")({id:original.cues[0].id,field:"text",value:"Manual source"});
+  await handlers.get("dub:edit")({id:original.cues[0].id,field:"translated",value:"Manual translation"});
+  assert.equal(original.cues[0].translationStale,false);
+  original.cues[0].ocrUncertain=true;
+  await assert.rejects(handlers.get("dub:synth")({id:original.cues[0].id,voice:"Kore",rate:0,style:""}),/待核对/);
+  await assert.rejects(handlers.get("dub:export")("srt"),/待核对/);
+});
+
+test("changing target language commits only after every translation batch succeeds",async t=>{
+  let calls=0,fail=true;
+  const fixture=seededProjects(t,1,13,async input=>{
+    if(++calls%2===0&&fail)throw Error("second batch failed");
+    return input.map(cue=>({id:cue.id,translated:"New "+cue.text}));
+  });
+  const before=structuredClone(fixture.handlers.get("dub:state")());
+  const persisted=fs.readFileSync(fixture.manifest,"utf8");
+  await assert.rejects(fixture.handlers.get("dub:translate")("en-US"),/second batch failed/);
+  assert.deepEqual(fixture.handlers.get("dub:state")(),before);
+  assert.equal(fs.readFileSync(fixture.manifest,"utf8"),persisted);
+  fail=false;
+  const changed=await fixture.handlers.get("dub:translate")("en-US");
+  assert.equal(changed.locale,"en-US");
+  assert.ok(changed.cues.every(cue=>cue.translated.startsWith("New ")));
+});
+
+test("legacy source edits migrate conservatively and malformed SRT never replaces the current cues",async t=>{
+  const fixture=seededProjects(t,1,2);
+  const saved=JSON.parse(fs.readFileSync(fixture.manifest,"utf8"));
+  saved.projects[0].cues[0].needsReview=true;
+  saved.projects[0].cues[1].needsReview=true;
+  saved.projects[0].cues[1].previousTranslation="Previous translation";
+  fs.writeFileSync(fixture.manifest,JSON.stringify(saved));
+  register(fixture.options);
+  const before=structuredClone(fixture.handlers.get("dub:state")());
+  assert.equal(before.cues[0].translationStale,true);
+  assert.equal(before.cues[1].translationStale,false);
+  const subtitle=path.join(fixture.directory,"invalid.srt");
+  fs.writeFileSync(subtitle,"1\n00:00:01,000 --> 00:00:02,000\nValid\n\n2\ninvalid time\nInvalid\n");
+  fixture.options.dialog.showOpenDialog=async()=>({filePaths:[subtitle]});
+  await assert.rejects(fixture.handlers.get("dub:subtitles")(),/第 2 段/);
+  assert.deepEqual(fixture.handlers.get("dub:state")(),before);
+});
+
+test("batch stop finishes the current video, reports remaining ids and allows resuming",async t=>{
+  let release,entered;
+  const started=new Promise(resolve=>{entered=resolve;});
+  const waiting=new Promise(resolve=>{release=resolve;});
+  let calls=0;
+  const fixture=seededProjects(t,2,1,async input=>{
+    if(++calls===1){entered();await waiting;}
+    return input.map(cue=>({id:cue.id,translated:"Translated"}));
+  });
+  for(const target of fixture.projects){
+    await fixture.handlers.get("dub:select")(target.id);
+    await fixture.handlers.get("dub:edit")({id:target.cues[0].id,field:"translated",value:""});
+  }
+  const running=fixture.handlers.get("dub:batch")({ids:fixture.projects.map(target=>target.id),operation:"translate",locale:"th-TH"});
+  await started;
+  assert.equal(fixture.api.isBusy(),true);
+  await assert.rejects(fixture.handlers.get("dub:select")("project-0"),/执行中/);
+  assert.deepEqual(fixture.handlers.get("dub:stop-batch")(),{requested:true});
+  release();
+  const stopped=await running;
+  assert.deepEqual(stopped.batchResult,{succeeded:1,failed:0,skipped:0,stopped:true,errors:[],remainingIds:["project-1"]});
+  assert.equal(fixture.api.isBusy(),false);
+  assert.equal(stopped.id,"project-1");
+  const resumed=await fixture.handlers.get("dub:batch")({ids:stopped.batchResult.remainingIds,operation:"translate",locale:"th-TH"});
+  assert.equal(resumed.batchResult.succeeded,1);
+  assert.deepEqual(resumed.batchResult.remainingIds,[]);
+  assert.deepEqual(fixture.handlers.get("dub:stop-batch")(),{requested:false});
+});
 test("every supported market has its own translation and review instructions",()=>{
   for(const locale of Object.keys(samples)){
     assert.match(translationInstruction(locale),/禁止脑补/);
@@ -192,7 +323,10 @@ test("two exported cues keep their offsets, silence and cached audio on restart"
   const thirdProject=await handlers.get("dub:drop")(thirdSource);
   await handlers.get("dub:select")(otherId);
   await handlers.get("dub:edit")({id:otherProject.cues[0].id,field:"translated",value:""});
-  await assert.rejects(handlers.get("dub:batch")({ids:[thirdProject.id,otherId],operation:"translate",locale:"th-TH"}),/批量完成 1\/2/);
+  const partial=await handlers.get("dub:batch")({ids:[thirdProject.id,otherId],operation:"translate",locale:"th-TH"});
+  assert.equal(partial.batchResult.succeeded,1);
+  assert.equal(partial.batchResult.failed,1);
+  assert.equal(partial.batchResult.errors[0].id,thirdProject.id);
   assert.equal(handlers.get("dub:state")().id,otherId);
   assert.equal(handlers.get("dub:state")().cues[0].translated,"One translated");
   assert.ok(handlers.get("dub:list")().projects.find(p=>p.id===thirdProject.id).error);
@@ -238,4 +372,138 @@ test("two exported cues keep their offsets, silence and cached audio on restart"
   assert.equal(handlers.get("dub:state")().id,otherId);
   assert.equal(handlers.get("dub:list")().projects.length,1);
   assert.ok(fs.existsSync(legacyFile));
+});
+
+test("overlapping direct exports ask first and mix both clips without shifting them",{skip:!fs.existsSync(ffmpeg)||!fs.existsSync(ffprobe)},async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"video-dub-overlap-test-"));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const source=path.join(dir,"source.mp4"),srt=path.join(dir,"source.srt"),clip=path.join(dir,"clip.wav");
+  const ff=args=>execFileSync(ffmpeg,["-hide_banner","-loglevel","error",...args]);
+  ff(["-f","lavfi","-i","color=s=160x90:r=25","-t","4","-c:v","libx264","-pix_fmt","yuv420p",source]);
+  ff(["-f","lavfi","-i","sine=frequency=440:duration=1","-ar","24000",clip]);
+  fs.writeFileSync(srt,"1\n00:00:01,000 --> 00:00:01,800\nOne\n\n2\n00:00:01,500 --> 00:00:02,300\nTwo\n");
+  const handlers=new Map(), calls=[];
+  let response=0;
+  register({directory:dir,handle:(name,fn)=>handlers.set(name,fn),win:()=>null,
+    dialog:{showOpenDialog:async()=>({filePaths:[srt]}),
+      showMessageBox:async(_win,options)=>{calls.push("confirm");assert.equal(options.defaultId,0);assert.equal(options.cancelId,0);assert.match(options.detail,/同时播放/);return {response};},
+      showSaveDialog:async(_win,options)=>{const kind=options.filters[0].extensions[0];calls.push("save:"+kind);return {filePath:path.join(dir,"out."+kind)};}},
+    tts:{generate:async()=>({bytes:fs.readFileSync(clip)})}});
+  await handlers.get("dub:drop")(source);
+  const p=await handlers.get("dub:subtitles")();
+  for(const c of p.cues)await handlers.get("dub:edit")({id:c.id,field:"translated",value:c.text});
+  await handlers.get("dub:synth")({voice:"Kore",rate:0,style:""});
+  assert.equal(await handlers.get("dub:export")("wav"),null);
+  assert.deepEqual(calls,["confirm"]);
+  assert.equal(fs.existsSync(path.join(dir,"out.wav")),false);
+  await assert.rejects(handlers.get("dub:mix-preview")(),/超出可用时间/);
+  await handlers.get("dub:export")("srt");
+  assert.deepEqual(calls,["confirm","save:srt"]);
+  response=1;
+  await handlers.get("dub:export")("wav");
+  await handlers.get("dub:export")("mp4");
+  assert.deepEqual(calls,["confirm","save:srt","confirm","save:wav","confirm","save:mp4"]);
+  assert.ok(fs.statSync(path.join(dir,"out.mp4")).size>0);
+  const solo=ff(["-i",clip,"-f","s16le","-"]), merged=ff(["-i",path.join(dir,"out.wav"),"-f","s16le","-"]);
+  assert.equal(merged.length,4*24000*2);
+  const sample=24;
+  assert.notEqual(solo.readInt16LE(sample*2),0);
+  assert.equal(merged.readInt16LE((24000+sample)*2),solo.readInt16LE(sample*2));
+  assert.equal(merged.readInt16LE((36000+sample)*2),solo.readInt16LE((12000+sample)*2)+solo.readInt16LE(sample*2));
+  assert.equal(merged.readInt16LE((48000+sample)*2),solo.readInt16LE((12000+sample)*2));
+  const previous=calls.length;
+  await handlers.get("dub:edit")({id:p.cues[1].id,field:"end",value:4});
+  await handlers.get("dub:edit")({id:p.cues[1].id,field:"start",value:3.5});
+  await assert.rejects(handlers.get("dub:export")("wav"),/超出视频结尾/);
+  assert.equal(calls.length,previous);
+});
+
+test("language versions reuse source cues and keep independent translated data and audio",async t=>{
+  const {handlers,options}=seededProjects(t,1,2);
+  const original=handlers.get("dub:state")();
+  const oldCues=original.cues.map(c=>[c.start,c.end,c.text,c.translated]);
+  await assert.rejects(handlers.get("dub:language-version")("unknown"),/受支持/);
+  const alt=await handlers.get("dub:language-version")("vi-VN");
+  assert.notEqual(alt.id,original.id);
+  assert.equal(alt.source,original.source);
+  assert.equal(alt.locale,"vi-VN");
+  assert.deepEqual(alt.cues.map(c=>[c.start,c.end,c.text,c.translated]),oldCues.map(([start,end,text])=>[start,end,text,""]));
+  assert.ok(alt.cues.every((c,i)=>!c.audio&&c.id!==original.cues[i].id));
+  await handlers.get("dub:edit")({id:alt.cues[0].id,field:"translated",value:"Vietnamese draft"});
+  await assert.rejects(handlers.get("dub:translate")("id-ID"),/语言版本/);
+  const parent=await handlers.get("dub:language-version")("th-TH");
+  assert.equal(parent.id,original.id);
+  assert.deepEqual(parent.cues.map(c=>[c.start,c.end,c.text,c.translated]),oldCues);
+  register(options);
+  const same=await handlers.get("dub:language-version")("vi-VN");
+  assert.equal(same.id,alt.id);assert.equal(same.cues[0].translated,"Vietnamese draft");
+  assert.equal(handlers.get("dub:list")().projects.length,2);
+});
+
+test("glossary is locale-scoped and back translation preserves approved text",async t=>{
+  const sent=[];
+  const {handlers,options}=seededProjects(t,1,1,async(input,instruction)=>{
+    sent.push({input,instruction});
+    if(!Array.isArray(input))return {backTranslation:"用于核对的回译"};
+    return input.map(({id})=>({id,translated:"T1"}));
+  });
+  await handlers.get("dub:edit")({id:"cue-0-0",field:"text",value:"Source item"});
+  await handlers.get("dub:save-glossary")("Source=T1\nElsewhere=Never");
+  await assert.rejects(handlers.get("dub:save-glossary")("A=one\na=two"),/重复/);
+  const translated=await handlers.get("dub:translate")("th-TH");
+  assert.deepEqual(sent[0].input[0].glossary,[{from:"Source",to:"T1"}]);
+  assert.equal(translated.cues[0].translated,"T1");
+  const reviewed=await handlers.get("dub:back-translate")("cue-0-0");
+  assert.deepEqual(sent[1].input,{locale:"th-TH",translation:"T1"});
+  assert.equal(reviewed.cues[0].translated,"T1");
+  assert.equal(reviewed.cues[0].backTranslation.text,"用于核对的回译");
+  const other=await handlers.get("dub:language-version")("vi-VN");
+  assert.equal(other.glossary,"");
+  register(options);
+  const saved=await handlers.get("dub:language-version")("th-TH");
+  assert.match(saved.glossary,/Source=T1/);assert.equal(saved.cues[0].translated,"T1");
+});
+
+test("MP4 can mix local music and burn translated captions without changing WAV or source",{skip:!fs.existsSync(ffmpeg)||!fs.existsSync(ffprobe)},async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"video-dub-render-"));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const assets=path.join(dir,"素材 [test]");fs.mkdirSync(assets);
+  const files=Object.fromEntries(["source.mp4","source.srt","voice.wav","music.wav"].map(name=>[name,path.join(assets,name)]));
+  const ff=args=>execFileSync(ffmpeg,["-hide_banner","-loglevel","error",...args],{maxBuffer:1024*1024});
+  ff(["-f","lavfi","-i","color=c=black:s=320x180:r=25","-t","4","-c:v","libx264","-pix_fmt","yuv420p",files["source.mp4"]]);
+  fs.writeFileSync(files["source.srt"],"1\n00:00:01,000 --> 00:00:02,500\nHello\n");
+  ff(["-f","lavfi","-i","sine=frequency=800:duration=0.7","-ar","24000",files["voice.wav"]]);
+  ff(["-f","lavfi","-i","sine=frequency=220:duration=3","-ar","24000",files["music.wav"]]);
+  const sourceHash=require("node:crypto").createHash("sha256").update(fs.readFileSync(files["source.mp4"])).digest("hex");
+  const h=new Map();let chosen=files["source.srt"],out=path.join(dir,"plain.mp4");
+  const opts={directory:dir,handle:(name,fn)=>h.set(name,fn),win:()=>null,
+    dialog:{showOpenDialog:async()=>({filePaths:[chosen]}),showSaveDialog:async()=>({filePath:out})},
+    tts:{generate:async()=>({bytes:fs.readFileSync(files["voice.wav"])})}};
+  register(opts);
+  await h.get("dub:drop")(files["source.mp4"]);
+  const p=await h.get("dub:subtitles")();
+  await h.get("dub:edit")({id:p.cues[0].id,field:"translated",value:"ทดสอบ字幕 Test"});
+  await h.get("dub:synth")({voice:"Kore",rate:0,style:""});
+  await h.get("dub:export")("mp4");
+  chosen=files["music.wav"];
+  await h.get("dub:pick-music")();
+  await h.get("dub:render-settings")({burn:true,volume:20});
+  register(opts);
+  assert.equal(h.get("dub:state")().renderSettings.burn,true);
+  out=path.join(dir,"composite.mp4");
+  await h.get("dub:export")("mp4");
+  const composite=out;
+  const readFrame=name=>ff(["-ss","1.4","-i",name,"-frames:v","1","-an","-pix_fmt","gray","-f","rawvideo","-"]);
+  const plain=readFrame(path.join(dir,"plain.mp4")), burned=readFrame(composite);
+  assert.ok(burned.filter(n=>n>180).length>plain.filter(n=>n>180).length+25,"subtitle visible in decoded frame");
+  const preVoice=name=>ff(["-i",name,"-t","0.5","-vn","-ar","24000","-ac","1","-f","s16le","-"]);
+  assert.ok(preVoice(composite).some(n=>n!==0),"music starts before the voice");
+  out=path.join(dir,"voice-only.wav");
+  await h.get("dub:export")("wav");
+  assert.ok(preVoice(out).every(n=>n===0),"WAV remains voice-only");
+  const meta=JSON.parse(execFileSync(ffprobe,["-v","error","-show_entries","format=duration","-of","json",composite],{encoding:"utf8"}));
+  assert.ok(Math.abs(Number(meta.format.duration)-4)<0.06);
+  assert.equal(require("node:crypto").createHash("sha256").update(fs.readFileSync(files["source.mp4"])).digest("hex"),sourceHash);
+  await h.get("dub:render-settings")({removeMusic:true,burn:false});
+  assert.equal(h.get("dub:state")().renderSettings.music,null);
 });

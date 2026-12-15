@@ -9,13 +9,21 @@
     />
     <title>视频工具箱</title>
     <link rel="stylesheet" href="styles.css" />
+    <link rel="stylesheet" href="studio.css" />
+    <link rel="stylesheet" href="queue-panel.css" />
+    <link rel="stylesheet" href="voice-panel.css" />
     <script src="compare.js" defer></script>
     <script src="updates.js" defer></script>
     <script src="time-ranges.js" defer></script>
     <script src="renderer.js" defer></script>
     <script src="toolbox.js" defer></script>
+    <script src="home.js" defer></script>
     <script src="tts.js" defer></script>
     <script src="video-dubbing.js" defer></script>
+    <link rel="stylesheet" href="activity-log.css" />
+    <script src="activity-log.js" defer></script>
+    <link rel="stylesheet" href="product-video.css" />
+    <script src="product-video.js" defer></script>
   </head>
   <body>
     <svg
@@ -99,11 +107,20 @@
       </defs>
     </svg>
 
+    <nav id="studioNav" aria-label="工作台导航">
+      <button data-page="home" class="studio-brand" title="返回首页"><svg><use href="#i-video"/></svg>视频工具箱</button>
+      <button data-page="subtitle">字幕擦除</button><button data-page="enhance">画质增强</button>
+      <button data-page="tts">字幕配音</button><button data-page="dubbing">视频翻译配音</button><button data-page="product">商品视频处理</button>
+      <button id="toggleTasks" hidden aria-expanded="true">收起左栏</button>
+      <button id="studioTheme" title="切换明暗主题" aria-label="切换主题"><svg><use href="#i-moon"/></svg></button>
+      <button id="studioLogs" title="查看、筛选和导出本机运行日志">运行日志</button>
+      <button id="studioSettings" title="设置访问密钥、清理临时文件或检查更新"><svg><use href="#i-settings"/></svg>设置</button>
+    </nav>
     <section id="toolHome" class="tool-home">
       <header class="tool-header">
         <div>
-          <h1>视频工具箱</h1>
-          <p>选择工具开始处理视频</p>
+          <h1>工作台</h1>
+          <p id="homeSummary" role="status">选择工具开始处理视频</p>
         </div>
         <div>
           <button id="homeTheme" class="button subtle">切换主题</button>
@@ -126,10 +143,92 @@
           <span>多语种自然朗读与试听</span>
           <span class="tool-card-action">打开工具 →</span>
         </button>
+        <button class="tool-card" data-open-tool="product"><span class="tool-card-icon"></span><strong>商品视频处理</strong><span>本地换色、主体抠像与透明视频</span><span class="tool-card-action">打开工具 →</span></button>
         <button class="tool-card" data-open-tool="dubbing"><span class="tool-card-icon">♪</span><strong>视频翻译配音</strong><span>原声识别、字幕翻译与多语配音</span><span class="tool-card-action">打开工具 →</span></button>
       </div>
+      <div class="studio-overview">
+        <section><h2>最近任务</h2><div id="studioRecent"></div></section>
+        <section><h2>服务配置</h2><div id="studioKeys"></div><button class="button subtle" id="manageKeys">管理密钥</button></section>
+      </div>
     </section>
-    <section id="dubbingView" class="enhance-view" hidden>
+    <section id="productView" class="enhance-view product-view" hidden>
+      <header class="tool-header">
+        <div><button class="text-button toolbox-back">← 返回首页</button><h1>商品视频处理</h1></div>
+        <div><button id="productTheme" class="button subtle">切换主题</button></div>
+      </header>
+      <div class="enhance-layout product-layout">
+        <aside class="panel enhance-tasks product-tasks">
+          <div class="panel-heading">
+            <h2>视频任务 <span id="productCount" class="count">0</span></h2>
+            <button type="button" class="button primary" id="productPick">添加视频</button>
+          </div>
+          <p class="help-text">拖入或添加视频，逐条框选商品。</p>
+          <div class="product-bar"><label><input id="productAll" type="checkbox"> 全选</label><small id="productChecked"></small></div>
+          <p id="productImportNote" class="help-text" role="status" hidden></p>
+          <div id="productList" aria-label="商品视频任务列表"></div>
+          <p id="productTasksEmpty" class="help-text">还没有视频任务</p>
+          <button id="productBatch" class="button primary" disabled>批量开始</button>
+          <button id="productRetry" class="button subtle" hidden>重试失败任务</button>
+        </aside>
+        <main class="panel enhance-preview product-preview">
+          <div class="product-bar"><h2>视频预览</h2><small id="productStage"></small></div>
+          <p id="productFile" class="help-text">未选择视频</p>
+          <div class="enhance-player product-player" id="productPlayer">
+            <p id="productEmpty">添加视频后，在这里框选首帧商品</p>
+            <video id="productVideo" controls playsinline preload="metadata" hidden></video>
+            <div id="productFrameWrap" class="product-frame-wrap" hidden>
+              <canvas id="productFrame" aria-label="首帧：拖动框选商品，或使用右侧取色"></canvas>
+              <img id="productEffect" alt="首帧处理效果" hidden>
+              <span id="productRect" aria-hidden="true" hidden></span>
+            </div>
+          </div>
+          <div class="enhance-controls">
+            <button id="productFirst" class="button subtle">首帧框选</button>
+            <button id="productPlay" class="button subtle">原视频</button>
+            <button id="productPreview" class="button subtle">效果预览</button>
+            <button id="productCompare" class="button subtle" hidden>左右对比</button>
+            <input type="range" id="productSplit" aria-label="左右对比分界" min="0" max="100" value="50" hidden>
+            <button type="button" id="productReset" class="button subtle" disabled>清除选区</button>
+            <p class="help-text">框住整件商品，四周留一点背景。</p>
+          </div>
+        </main>
+        <aside class="panel enhance-options product-side">
+          <div class="product-options-scroll">
+            <h2>处理设置</h2>
+            <fieldset class="product-options" id="productOptions" disabled>
+              <label>处理方式 <select id="productMode"><option value="recolor">商品换色 · MP4</option><option value="cutout">主体抠像 · 透明 WebM</option></select></label>
+              <div id="productColors">
+                <div class="product-color-row">
+                  <label>商品原色 <input type="color" id="productFrom" value="#aa2525"></label>
+                  <label>目标色 <input type="color" id="productTo" value="#2460bc"></label>
+                </div>
+                <button type="button" id="productSample" class="button subtle" aria-pressed="false">从首帧取色</button>
+                <label>色差容差 <input type="number" min="8" max="70" id="productTolerance" value="32"></label>
+              </div>
+              <details>
+                <summary>手动微调选区</summary>
+                <div id="productBoxInputs">
+                  <label>左 %<input type="number" min="0" max="100" step="0.1" id="productLeft" value=""></label>
+                  <label>上 %<input type="number" min="0" max="100" step="0.1" id="productTop" value=""></label>
+                  <label>右 %<input type="number" min="0" max="100" step="0.1" id="productRight" value=""></label>
+                  <label>下 %<input type="number" min="0" max="100" step="0.1" id="productBottom" value=""></label>
+                </div>
+              </details>
+            </fieldset>
+            <button id="productApply" class="button subtle" disabled>应用参数到勾选任务</button>
+            <p class="help-text">本机处理。适用于最长 30 秒、最长边不超过 1920 像素的单镜头视频。</p>
+          </div>
+          <div class="product-actions">
+            <div class="product-bar"><span id="productPath">每次选择保存位置</span><button class="text-button" id="productFolder">输出目录</button></div>
+            <progress id="productProgress" aria-label="当前视频处理进度" max="1" value="0" hidden></progress>
+            <p id="productStatus" class="help-text" role="status"></p>
+            <button type="button" id="productExport" class="button primary" disabled>导出换色视频</button>
+            <div class="product-bar"><button id="productOpen" class="text-button" hidden>打开成片</button><button type="button" id="productReveal" class="text-button" hidden>打开文件夹</button></div>
+          </div>
+        </aside>
+      </div>
+    </section>
+  <section id="dubbingView" class="enhance-view" hidden>
       <header class="tool-header"><div><button class="text-button toolbox-back" title="返回工具箱首页">← 返回首页</button><h1>视频翻译配音</h1></div><div class="header-actions"><button id="dubTheme" class="button subtle" title="切换明暗主题">切换主题</button><button id="dubSettings" class="button subtle" title="配置字幕配音和视频翻译配音的 API Key">设置</button></div></header>
       <div class="dub-layout">
         <aside class="panel task-panel dub-task-panel">
@@ -140,16 +239,21 @@
           <div id="dubTasks" class="task-list dub-tasks" aria-label="视频翻译任务列表"></div>
           <div id="dubQueueSummary" class="queue-summary">任务记录自动保存</div>
           <div class="dub-batch">
-            <label>批量操作<select id="dubBatchAction"><option value="recognize">识别原声</option><option value="ocr">识别画面字幕</option><option value="translate">翻译字幕</option><option value="synth">生成配音</option><option value="export:srt">导出 SRT</option><option value="export:wav">导出 WAV</option><option value="export:mp4">导出 MP4</option></select></label>
+            <label>批量操作<select id="dubBatchAction"><option value="recognize">识别原声</option><option value="ocr">识别画面字幕</option><option value="translate">翻译字幕</option><option value="review">审查译文</option><option value="synth">生成配音</option><option value="fit">适配超时字幕</option><option value="export:srt">导出 SRT</option><option value="export:wav">导出 WAV</option><option value="export:mp4">导出 MP4</option></select></label>
             <button id="dubBatch" class="button batch-button" title="按顺序处理勾选的视频，翻译和配音使用当前所选参数"><svg><use href="#i-play"/></svg>执行批量操作</button>
+            <button id="dubPause" class="button subtle" title="让当前视频处理完，再暂停后续视频" hidden>处理完当前视频后暂停</button>
+            <button id="dubResume" class="button subtle" title="以暂停前的参数继续剩余视频" hidden>继续剩余视频</button>
+            <button id="dubRetryFailed" class="button subtle" title="使用上次任务的参数，只重新处理失败的视频" hidden>仅重试失败视频</button>
           </div>
         </aside>
         <main class="panel dub-editor">
           <div class="dub-editor-heading"><h2 id="dubSource">视频预览</h2><div class="view-switch" role="group" aria-label="切换预览"><button id="dubOriginal" class="active">原视频</button><button id="dubPreview">译声视频</button></div></div>
           <div class="dub-preview-stage"><video id="dubVideo" controls preload="metadata"></video><div id="dubOcrOverlay" class="dub-ocr-overlay" hidden><div id="dubOcrRectangle" class="dub-ocr-rectangle"></div></div><div id="dubVideoEmpty" class="dub-video-empty"><svg><use href="#i-video"/></svg><p>添加视频后开始预览</p></div></div>
-          <div class="dub-editor-heading"><h2>字幕校对</h2><span id="dubSummary" class="help-text"></span></div>
+          <div class="dub-editor-heading cue-tools"><h2>字幕校对</h2><span id="dubSummary" class="help-text"></span>
+            <button id="cuePrev" title="上一句（Alt + ↑）">上一句</button><button id="cueNext" title="下一句（Alt + ↓）">下一句</button>
+            <button id="cueProblem" title="定位下一处异常或需要确认的字幕">下一处问题</button></div>
           <ol id="dubSteps" class="dub-steps" aria-label="制作进度">
-            <li><span class="dub-step-icon"></span><strong>导入视频</strong><span class="dub-step-detail"></span></li>
+            <li><span class="dub-step-icon"></span><strong>导入识别</strong><span class="dub-step-detail"></span></li>
             <li><span class="dub-step-icon"></span><strong>译文生成</strong><span class="dub-step-detail"></span></li>
             <li><span class="dub-step-icon"></span><strong>译文审查</strong><span class="dub-step-detail"></span></li>
             <li><span class="dub-step-icon"></span><strong>配音生成</strong><span class="dub-step-detail"></span></li>
@@ -158,15 +262,19 @@
           <div id="dubFeedback" class="dub-feedback" data-kind="idle"><p id="dubStatus" role="status" aria-live="polite">导入视频后开始。</p><progress id="dubProgress" hidden></progress><button id="dubRetry" class="button subtle" hidden title="重试刚才失败的操作，复用已完成的结果">重试</button></div>
           <div class="dub-filters" aria-label="字幕筛选">
             <button type="button" data-dub-filter="all" aria-pressed="true" title="显示全部字幕">全部</button>
+            <button type="button" data-dub-filter="stale" aria-pressed="false" title="显示原文已修改，译文待更新的字幕" hidden>待重译</button>
             <button type="button" data-dub-filter="pending" aria-pressed="false" title="显示还没有音频的字幕">待生成</button>
             <button type="button" data-dub-filter="over" aria-pressed="false" title="显示音频超时或字幕时间重叠的句子">时长超出</button>
-            <button type="button" data-dub-filter="review" aria-pressed="false" title="显示未复核或有疑点的译文">待复核 / 疑点</button>
+            <button type="button" data-dub-filter="review" aria-pressed="false" title="显示未审查的译文">待审查</button>
+            <button type="button" data-dub-filter="issues" aria-pressed="false" title="显示审查发现的疑点">有疑点</button>
+            <button type="button" data-dub-filter="overlap" aria-pressed="false" title="显示字幕结束时间越过下一句的字幕">时间重叠</button>
             <button type="button" data-dub-filter="ocr" aria-pressed="false" title="显示画面字幕识别中需要核对的原文">原文待核对</button>
             <button type="button" data-dub-filter="error" aria-pressed="false" title="显示上次配音生成失败的句子">失败</button>
           </div>
           <div id="dubCues"></div>
         </main>
         <aside class="panel dub-sidebar dub-options">
+          <div class="stage-body">
           <h2>字幕来源</h2>
           <label>原视频语言（原声识别）<select id="dubSourceLanguage" title="默认自动识别；已知原视频语种时可指定语言，提高原声识别准确率"><option value="auto">自动识别</option></select></label>
           <p id="dubSpeechLanguageStatus" class="help-text dub-speech-language-status" role="status" aria-live="polite">识别原声后显示检测到的语种。</p>
@@ -177,21 +285,50 @@
             <label>识别精度<select id="dubOcrFps" title="字幕变化较快时使用精细识别，抽帧间隔更短"><option value="2">常规 · 每 0.5 秒</option><option value="4">精细 · 每 0.25 秒</option></select></label>
             <p id="dubOcrHint" class="help-text">默认识别画面底部 35%</p>
           </div>
-          <h2>语言及配音</h2>
+          </div>
+          <div class="stage-body" hidden>
+          <h2>翻译字幕</h2>
           <label>目标语言<select id="dubLocale"></select></label><button id="dubTranslate" class="button primary">翻译字幕</button>
+          <p class="help-text">更新缺失或原文有改动的译文。已有译文时切换目标语种会保留原版本。</p>
+          <details><summary>本地术语库</summary>
+            <label>每行一条：原文术语=目标译法<textarea id="dubGlossary" rows="5" maxlength="10000" placeholder="文件柜=ตู้เก็บเอกสาร"></textarea></label>
+            <button id="dubSaveGlossary" class="button subtle" title="保存到当前目标语种，只影响后续翻译或修正">保存术语</button>
+            <p class="help-text">同一目标语种的项目共用，保存不会改写现有译文。</p>
+          </details>
+          </div>
+          <div class="stage-body" hidden>
+          <h2>审查译文</h2>
+          <p class="help-text">对照原文检查商品规格、数字、单位和当地表达。点击字幕可单独审查或修正。</p>
           <button id="dubReview" class="button subtle">检查译文疑点</button>
           <button id="dubCorrect" class="button subtle" title="根据审查结果修正全部有疑点的译文，并自动再次审查">修正全部问题译文</button>
+          </div>
+          <div class="stage-body" hidden>
+          <h2>配音设置</h2>
           <label>配音模型<select id="dubModel"><option value="gemini-3.8-flash-tts">Google 3.8 Flash TTS</option><option value="doubao-seed-tts-3.0">豆包语音合成 3.0</option></select></label>
           <label>音色<select id="dubVoice"></select></label><button id="dubAudition" class="button subtle">试听音色</button>
           <label>语速<select id="dubRate"><option value="-30">-30%</option><option value="-15">-15%</option><option value="0" selected>正常</option><option value="15">+15%</option><option value="30">+30%</option></select></label>
           <label>朗读风格<textarea id="dubStyle" rows="2" maxlength="500" placeholder="自然、亲切的商品讲解"></textarea></label>
           <audio id="dubAudio" controls></audio>
-          <div class="dub-footer">
-          <p id="dubNext" class="help-text"></p>
-          <button id="dubGenerate" class="button primary">生成全片配音</button><button id="dubFit" class="button subtle">适配全部超时字幕</button>
+          <button id="dubFit" class="button subtle">适配全部超时字幕</button>
+          <p class="help-text">优先本地变速，最高 1.2 倍。精简建议由你确认后采用。</p>
+          </div>
+          <div class="stage-body" hidden>
           <h2>导出文件</h2>
+          <p id="stageNote" role="status"></p>
           <div class="dub-actions"><button class="button subtle" data-dub-export="srt">导出 SRT</button><button class="button subtle" data-dub-export="wav">导出 WAV</button><button class="button primary" data-dub-export="mp4">导出 MP4</button></div>
-          <p class="help-text">适配优先本地加速（最高 1.2 倍）；同义简化建议须核对后采用。MP4 使用配音替换原音轨。</p>
+          <details><summary>MP4 字幕和伴奏</summary>
+            <label><input id="dubBurn" type="checkbox" title="把当前译文写进 MP4 画面"> 烧录译文字幕</label>
+            <p class="help-text">需要重新编码画面，不会移除原片已有的字幕。</p>
+            <div class="dub-actions"><button id="dubMusicPick" type="button" class="button subtle" title="选择本地干净伴奏，不从原音轨分离人声">选择本地伴奏</button><button id="dubMusicRemove" type="button" class="button subtle" title="取消使用该伴奏，不删除文件">移除伴奏</button></div>
+            <p id="dubMusicName" class="help-text" aria-live="polite">未选择伴奏</p>
+            <label>伴奏音量（%）<input id="dubMusicVolume" type="number" min="0" max="100" step="1" value="15" title="仅调整伴奏相对音量"></label>
+          </details>
+          <p class="help-text">SRT 仅含译文，WAV 保持纯配音。MP4 使用配音，并可选配本地伴奏或画面译文字幕。</p>
+          </div>
+          <div class="stage-foot">
+            <p id="dubNext" class="help-text"></p>
+            <button id="dubGenerate" class="button primary" hidden>生成全片配音</button>
+            <button id="stageGo" class="button subtle">下一步</button>
           </div>
         </aside>
       </div>
@@ -216,6 +353,7 @@
           <p id="ttsStatus" role="status"></p>
           <button id="ttsGenerate" class="button primary">生成配音</button>
           <button id="ttsExport" class="button subtle" disabled>导出 WAV</button>
+          <h2 class="voice-bank-title">音色库 <small>点击音色选用，试听不改变当前选择</small></h2>
         </main>
         <aside class="panel enhance-options">
           <h2>配音选项</h2>
@@ -636,6 +774,24 @@
         </div>
       </form>
     </dialog>
+    <dialog id="activityDialog" aria-labelledby="activityTitle">
+      <div class="log-bar">
+        <h2 id="activityTitle">运行日志</h2>
+        <button id="logExport" class="button subtle" title="导出所有符合当前筛选条件的记录">导出 TXT</button>
+        <button id="logClear" class="text-button" title="清空所有工具的本地日志">清空全部</button>
+        <button id="logClose" class="button subtle" aria-label="关闭运行日志">关闭</button>
+      </div>
+      <div class="log-filters">
+        <select id="logTool" aria-label="筛选工具"><option value="">全部工具</option><option>字幕擦除</option><option>画质增强</option><option>字幕配音</option><option>视频翻译配音</option><option>商品视频处理</option><option>软件运行</option></select>
+        <select id="logLevel" aria-label="筛选级别"><option value="">全部级别</option><option value="error">错误</option><option value="warn">警告</option><option value="success">成功</option><option value="info">信息</option></select>
+        <select id="logTime" aria-label="筛选时间"><option value="">全部时间</option><option value="1">最近一小时</option><option value="24">最近一天</option><option value="168">最近七天</option></select>
+        <input type="search" id="logSearch" maxlength="120" placeholder="搜索文件名、操作或错误" aria-label="搜索日志">
+        <button id="logReset" class="text-button">重置筛选</button>
+      </div>
+      <div class="log-bar"><span id="logCount"></span><span id="logNotice" role="status"></span><label><input type="checkbox" id="logLive" checked> 自动刷新</label></div>
+      <div id="logRows" tabindex="0" aria-label="运行记录"></div>
+      <div class="log-bar"><small>仅保存在本机 · 最多 14 天或 50 MB · 导出前请检查文件名</small><button id="logPrev" class="text-button">上一页</button><button id="logNext" class="text-button">下一页</button></div>
+    </dialog>
     <dialog id="settingsDialog">
       <form id="settingsForm">
         <div class="dialog-heading">
@@ -664,26 +820,29 @@
           密钥通过 Windows 加密保存在本机。
         </p>
         <div class="key-links">
-          <button id="videoKeyTest" type="button" class="button subtle">保存并测试连接</button>
+          <button id="videoKeyTest" type="submit" class="button subtle" title="验证视频处理权限，成功后保存到本机。留空可检查已保存密钥">验证并保存</button>
           <button id="clearKeyBtn" type="button" class="text-button danger">
             清除已保存密钥
           </button>
         </div>
         <p id="videoKeyStatus" class="help-text" role="status"></p>
-        <div class="dialog-actions">
-          <button type="button" class="button subtle close-dialog">取消</button
-        ><button type="submit" class="button primary">保存视频处理设置</button>
-        </div>
         <section class="update-section">
           <h3>字幕配音 / 视频翻译配音</h3>
           <label for="ttsKey" class="field-label">Google API Key（识别、翻译、配音）</label>
           <input id="ttsKey" type="password" autocomplete="off" spellcheck="false" placeholder="输入 API Key">
-          <button id="ttsConnect" type="button" class="button subtle">保存并测试连接</button>
+          <button id="ttsConnect" type="button" class="button subtle" title="验证识别、翻译和配音模型的访问权限，全部通过后保存">验证并保存</button>
           <p id="ttsConnectionStatus" role="status" class="help-text"></p>
           <label for="doubaoKey" class="field-label">豆包语音 API Key（配音）</label>
           <input id="doubaoKey" type="password" autocomplete="off" spellcheck="false" placeholder="输入 API Key">
-          <button id="doubaoConnect" type="button" class="button subtle" title="发送一次短语音合成请求，验证豆包 API Key 和模型权限">保存并测试连接</button>
+          <button id="doubaoConnect" type="button" class="button subtle" title="发送一次短语音合成请求，验证豆包 API Key 和模型权限">验证并保存</button>
           <p id="doubaoConnectionStatus" role="status" class="help-text"></p>
+        </section>
+        <section class="update-section" aria-label="本地缓存">
+          <div class="update-heading">
+            <h3>翻译配音临时文件</h3>
+            <button id="clearMediaCache" class="button subtle" type="button" disabled title="清理可重新生成的提取音轨和中间音频">清理临时文件</button>
+          </div>
+          <p id="mediaCacheStatus" class="help-text" role="status"></p>
         </section>
         <section class="update-section" aria-label="软件更新">
           <div class="update-heading">

@@ -1,0 +1,46 @@
+/* Scoped to subtitle voice generation; native form controls remain available. */
+#ttsView .enhance-layout { min-height:0; }
+#ttsView .enhance-layout > .panel { min-width:0; overflow:auto; }
+#ttsView audio[hidden] { display:none; }
+#ttsView .tts-voice-cards { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; flex-shrink:0; }
+#ttsView .enhance-preview { display:flex; flex-direction:column; gap:10px; }
+#ttsView .enhance-preview>* {flex-shrink:0;}
+#ttsView .enhance-preview p {margin:0;}
+#ttsView .voice-bank-title {display:flex;gap:12px;align-items:center;margin-top:10px;}
+#ttsView .voice-bank-title small {font-size:12px;color:var(--muted);font-weight:400;}
+#ttsView .tts-voice-choice[aria-pressed=true] {background:var(--accent-soft);color:var(--accent);}
+#ttsView #ttsText {min-height:96px;height:15vh;}
+#ttsView .tts-voice-choice {min-height:64px;}
+#ttsView .tts-voice-card { min-width:0; border:1px solid var(--line); border-radius:10px; background:var(--soft); overflow:hidden; }
+#ttsView .tts-voice-choice { display:flex; flex-direction:column; gap:5px; width:100%; min-height:70px; padding:10px; border:0; border-bottom:1px solid var(--line); background:transparent; color:var(--text); text-align:left; cursor:pointer; overflow-wrap:anywhere; }
+#ttsView .tts-voice-choice span { font-size:12px; color:var(--muted); line-height:1.5; }
+#ttsView .tts-voice-choice[aria-pressed="true"] { background:var(--accent-soft); box-shadow:inset 3px 0 var(--accent); }
+#ttsView .tts-voice-choice[aria-pressed="true"] strong { color:var(--accent); }
+#ttsView .tts-card-sample { width:100%; padding:6px 10px; border:0; border-radius:0; font-size:12px; }
+#ttsView .tts-rate-presets { display:flex; flex-wrap:wrap; gap:5px; margin:8px 0; }
+#ttsView .tts-rate-presets button { flex:1; min-width:44px; padding:7px 5px; font-size:12px; }
+#ttsView .tts-rate-presets button[aria-pressed="true"] { color:var(--accent); border-color:var(--accent); background:var(--accent-soft); }
+#ttsView .tts-parameter-summary { padding:10px 12px; border:1px solid var(--line); border-radius:8px; background:var(--soft); color:var(--muted); font-size:12px; line-height:1.7; overflow-wrap:anywhere; }
+#ttsView #ttsTiming { color:var(--muted); font-size:12px; line-height:1.7; }
+#ttsView #ttsStatus { min-height:1.5em; overflow-wrap:anywhere; }
+#ttsView[data-status="error"] #ttsStatus { color:var(--danger,#d65a66); }
+#ttsView button:focus-visible,#ttsView select:focus-visible,#ttsView textarea:focus-visible,#ttsView input:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
+#ttsView button:disabled { cursor:default; opacity:.5; }
+@media (max-height:720px) {
+  #ttsView .enhance-layout > .panel { padding:14px; }
+  #ttsView #ttsText { min-height:100px; }
+  #ttsView #ttsCues { max-height:40vh; }
+}
+@media (max-width:1050px) {
+  #ttsView .enhance-layout { grid-template-columns:minmax(180px,.8fr) minmax(250px,1.2fr); overflow:auto; }
+  #ttsView .enhance-options { grid-column:1 / -1; }
+  #ttsView .tts-voice-cards { grid-template-columns:repeat(4,minmax(0,1fr)); }
+}
+@media (max-width:650px) {
+  #ttsView .enhance-layout { grid-template-columns:minmax(0,1fr); }
+  #ttsView .enhance-layout > .panel { overflow:visible; }
+  #ttsView .enhance-options { grid-column:auto; }
+  #ttsView .tts-voice-cards { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  #ttsView #ttsCues { max-height:220px; }
+  #ttsView .tool-header { flex-wrap:wrap; gap:8px; }
+}

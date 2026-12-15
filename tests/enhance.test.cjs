@@ -40,6 +40,32 @@ function setup(t, extra = {}) {
   return { root, store, engine, client, calls };
 }
 
+test("batch enhancement settings validate before committing and only start selected jobs", async (t) => {
+  const { engine, store, calls } = setup(t);
+  const first = engine.addURL("https://example.com/a.mp4", "enhance");
+  const second = engine.addURL("https://example.com/b.mp4", "enhance");
+  const untouched = engine.addURL("https://example.com/c.mp4", "enhance");
+  const config = { version: "professional", settings: { resolution: "4k", bit_depth: 10, codec: "h265" } };
+  const original = structuredClone(first.options);
+  assert.throws(() => engine.updateBatch([first.id, second.id], { version: "fast", settings: { bit_depth: 10 } }, "enhance"), /不支持参数/);
+  assert.deepEqual(first.options, original);
+  let saves = 0;
+  const originalSave = store.save.bind(store);
+  store.save = () => { saves++; originalSave(); };
+  engine.updateBatch([first.id, second.id], config, "enhance");
+  assert.equal(saves, 1);
+  assert.deepEqual(first.options, config);
+  assert.deepEqual(second.options, config);
+  assert.deepEqual(untouched.options, original);
+  engine.enqueue([second.id]);
+  await engine.pump();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].body.resolution, "4k");
+  assert.equal(calls[0].body.bit_depth, 10);
+  assert.equal(first.state, "draft");
+  assert.equal(untouched.state, "draft");
+});
+
 test("all enhancement versions use the correct route and retain optional parameters", () => {
   for (const [version, expected] of [
     ["standard", "enhance-video"],

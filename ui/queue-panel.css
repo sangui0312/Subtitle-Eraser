@@ -1,0 +1,27 @@
+.enhance-task button[data-job] { min-width: 0; overflow: hidden; }
+#enhanceTitle, .enhance-task-name {
+  display: block;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#enhanceTitle { flex-shrink: 0; }
+.panel .preset-cards button {border-color:var(--line);background:var(--soft);min-height:42px;padding:7px;gap:5px;font-size:12px;}
+.panel .preset-cards button[aria-pressed="true"] {border-color:var(--accent);background:var(--accent-soft);}
+#enhanceBatchStart {width:100%;}
+.preset-native { display: none !important; }
+.preset-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 10px 0; width: 100%; }
+.preset-cards button { display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 10px; border: 1px solid var(--border, #d8dce5); border-radius: 10px; background: var(--surface, transparent); color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.preset-cards button > span:first-child { font-size: 22px; color: var(--accent, #8060dc); }
+.preset-cards button[aria-pressed="true"] { border-color: var(--accent, #8060dc); background: #9273e518; }
+.preset-cards button:focus-visible { outline: 2px solid var(--accent, #8060dc); outline-offset: 2px; }
+.preset-cards button:disabled { opacity: .45; cursor: default; }
+.preset-control { flex-wrap: wrap; }
+.batch-toolbar { flex-wrap: wrap; gap: 8px; }
+.batch-count { white-space: normal; font-size: 12px; }
+.selection-feedback { position: absolute; z-index: 3; left: 12px; right: 12px; top: 10px; margin: 0; padding: 8px 12px; border-radius: 8px; background: #171322d9; color: #fff; font-size: 12px; pointer-events: none; }
+.selection-feedback[hidden] { display: none; }
+.region-warning { margin: 10px 0; padding: 10px 12px; border: 1px solid #b58b3644; border-radius: 8px; background: #dca52e12; }
+.region-warning p { margin: 0 0 6px; font-size: 12px; line-height: 1.6; }
+@media (max-width: 640px) { .preset-cards { gap: 6px; } .batch-toolbar button { width: 100%; } .selection-feedback { left: 6px; right: 6px; font-size: 11px; padding: 6px; } }

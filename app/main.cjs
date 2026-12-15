@@ -18,6 +18,7 @@ const { pathToFileURL } = require("node:url");
 const { Store, writeJSON } = require("./store.cjs");
 const { Client, MIME } = require("./client.cjs");
 const { Engine } = require("./engine.cjs");
+const { temporaryMedia } = require("./temporary-media.cjs");
 const { UpdateController, REPOSITORY } = require("./updater.cjs");
 
 const smoke = !app.isPackaged && process.argv.includes("--smoke");
@@ -89,7 +90,7 @@ function snapshot() {
             ? task.source.url
             : "",
       outputPreview:
-        task.state === "completed" && task.outputPath
+        task.state === "completed" && task.outputPath && MIME[path.extname(task.outputPath).toLowerCase()]
           ? `media://video/${task.id}/output`
           : "",
       outputPath: task.state === "completed" ? task.outputPath : "",
@@ -104,6 +105,7 @@ function snapshot() {
 }
 
 function broadcast() {
+  if(engine)events?.tasks(engine.tasks);
   if (win && !win.isDestroyed())
     win.webContents.send("workspace:state", snapshot());
 }
@@ -117,20 +119,71 @@ function trusted(event) {
   );
 }
 
+let activity,events;
+const logContext={
+  kind:id=>engine?.tasks.find(t=>t.id===(Array.isArray(id)?id[0]:id))?.kind,
+  product:id=>productVideo?.name(id),
+  dub:()=>dubbing?.name()
+};
 function handle(name, action) {
   ipcMain.handle(name, async (event, ...args) => {
     if (!trusted(event)) throw new Error("请求来源无效。");
     try {
-      return { ok: true, value: await action(...args) };
+      return { ok: true, value: await events.run(name,args,action,logContext) };
     } catch (error) {
       return { ok: false, error: error.message || "操作未完成。" };
     }
   });
 }
 
-let dubbing;
+let dubbing, tts, productVideo;
+let testingVideoKey = false;
+const pendingDrafts = new Set();
+
+function activeProcessing() {
+  return testingVideoKey || productVideo?.isBusy() || dubbing?.isBusy() || tts?.isBusy() || engine.busy ||
+    engine.tasks.some(task => ["queued", "uploading", "submitting", "processing", "download_pending", "downloading"].includes(task.state));
+}
+
+async function verifyVideoKey(value) {
+  const candidate = String(value || "").trim() || apiKey;
+  if (!candidate) throw Error("请填写视频处理 API Key。");
+  if (candidate.length > 4096 || /\s/.test(candidate))
+    throw Error("API Key 格式无效，请检查是否包含空格或换行。");
+  if (testingVideoKey || engine.busy) throw Error("当前有请求正在执行，请稍后再试。");
+  testingVideoKey = true;
+  try {
+    const client = smoke ? engine.client : new Client(() => candidate);
+    await client.json("/api/v1/tools-sync/request-media-upload-url", {});
+    if (candidate !== apiKey) {
+      if (engine.busy) throw Error("任务执行中，请稍后再保存密钥。");
+      if (!safeStorage.isEncryptionAvailable()) throw Error("Windows 加密存储暂不可用，无法保存 API Key。");
+      writeJSON(keyFile, { encrypted: safeStorage.encryptString(candidate).toString("base64") });
+      apiKey = candidate;
+      credentialError = "";
+    }
+  } finally {
+    testingVideoKey = false;
+  }
+}
+
 function installIPC() {
-  const tts = require("./tts.cjs").register({ handle, dialog, win: () => win, safeStorage, directory: app.getPath("userData"), fetcher: smoke?require("../tests/dubbing-fixture.cjs").fetcher:(url, options) => net.fetch(url, options) });
+  handle("logs:read",filter=>filter?.revision===activity.revision?null:activity.query(filter));
+  handle("logs:clear",()=>activity.clear());
+  handle("logs:copy",async({id,time})=>{
+    const result=await activity.query({from:time,to:time+1});
+    const row=result.rows.find(item=>item.id===id);
+    if(!row||row.time!==time)throw Error("记录已更新，请重新选择。");
+    clipboard.writeText(require("./activity-log.cjs").format(row));
+  });
+  handle("logs:export",async filter=>{
+    const d=await dialog.showSaveDialog(win,{defaultPath:"视频工具箱-运行日志-"+Date.now()+".txt",filters:[{name:"文本日志",extensions:["txt"]}]});
+    if(d.canceled||!d.filePath)return null;
+    try{return await activity.export(d.filePath,filter);}
+    catch(e){throw Error(e.code==="EEXIST"?"文件已存在，请选择其他名称。":"导出失败，请检查 TXT 文件名及保存目录。");}
+  });
+  tts = require("./tts.cjs").register({ handle, dialog, win: () => win, safeStorage, directory: app.getPath("userData"), fetcher: smoke?require("../tests/dubbing-fixture.cjs").fetcher:(url, options) => net.fetch(url, options) });
+  productVideo = require("./product-video.cjs").register({handle,dialog,shell,log:(level,title,detail)=>activity.write("商品视频处理",level,title,detail),profile:app.getPath("userData"),win:()=>win,report:value=>{if(win&&!win.isDestroyed())win.webContents.send("product:progress",value);}});
   dubbing = require("./video-dubbing.cjs").register({handle,dialog,win:()=>win,directory:app.getPath("userData"),tts,report:value=>{if(win&&!win.isDestroyed())win.webContents.send("dub:progress",value);}});
   handle("updates:get", () => updates.getState());
   handle("updates:check", () => updates.check());
@@ -140,9 +193,20 @@ function installIPC() {
     shell.openExternal(`${REPOSITORY}/releases`),
   );
   handle("workspace:get", snapshot);
+  ipcMain.on("workspace:drafts", (event, tool, pending) => {
+    if (!trusted(event) || !["enhance", "dubbing"].includes(tool)) return;
+    if (pending) pendingDrafts.add(tool);
+    else pendingDrafts.delete(tool);
+  });
+  const mediaRoot = path.join(app.getPath("userData"), "video-dubbing");
+  handle("workspace:temporary-media", () => temporaryMedia(mediaRoot));
+  handle("workspace:clear-temporary-media", () => {
+    if (dubbing.isBusy()) throw Error("请在翻译配音任务结束后清理。");
+    return temporaryMedia(mediaRoot, true);
+  });
   handle("files:pick", async (kind) => {
     const picked = await dialog.showOpenDialog(win, {
-      title: "添加待擦除字幕的视频",
+      title: kind === "enhance" ? "添加待增强的视频" : "添加待擦除字幕的视频",
       properties: ["openFile", "multiSelections"],
       filters: [
         {
@@ -167,6 +231,7 @@ function installIPC() {
     clipboard.writeText(task.cloudOutput);
   });
   handle("tasks:options", (id, value) => engine.update(id, value));
+  handle("tasks:options-batch", (ids, patch, kind) => engine.updateBatch(ids, patch, kind));
   handle("tasks:metadata", (id, value) => engine.metadata(id, value));
   handle("tasks:start", (ids) => engine.enqueue(ids));
   handle("tasks:retry", (id) => engine.retry(id));
@@ -193,33 +258,24 @@ function installIPC() {
     engine.commit();
     return result.filePaths[0];
   });
-  handle("settings:save", (input) => {
+  handle("settings:save", async (input) => {
     if (!input || !["light", "dark"].includes(input.theme))
       throw new Error("设置无效。");
-    if (input.newKey !== undefined || input.clearKey) {
-      if (engine.busy)
+    if (input.clearKey) {
+      if (engine.busy || testingVideoKey)
         throw new Error("当前有请求正在执行，请稍后再保存 API Key。");
-      const next = input.clearKey ? "" : String(input.newKey).trim();
-      if (next.length > 4096 || /\s/.test(next))
-        throw new Error("API Key 格式无效，请检查是否包含空格或换行。");
-      if (next) {
-        if (!safeStorage.isEncryptionAvailable())
-          throw new Error("Windows 加密存储暂不可用，无法保存 API Key。");
-        writeJSON(keyFile, {
-          encrypted: safeStorage.encryptString(next).toString("base64"),
-        });
-      } else if (fs.existsSync(keyFile)) fs.unlinkSync(keyFile);
-      apiKey = next;
+      if (fs.existsSync(keyFile)) fs.unlinkSync(keyFile);
+      apiKey = "";
       credentialError = "";
-    }
+    } else if (input.newKey) await verifyVideoKey(input.newKey);
     store.data.settings.theme = input.theme;
     engine.commit();
     engine.schedule(0);
   });
-  handle("settings:test-video",async()=>{
-    if(!apiKey)throw Error("请先保存视频处理 API Key。");
-    if(engine.busy)throw Error("当前有任务正在执行，请稍后测试。");
-    await engine.client.json("/api/v1/tools-sync/request-media-upload-url",{});
+  handle("settings:test-video", async value => {
+    await verifyVideoKey(value);
+    broadcast();
+    engine.schedule(0);
     return true;
   });
 }
@@ -230,9 +286,10 @@ function mediaResponse(request) {
     const [id, kind] = url.pathname.split("/").filter(Boolean);
     if (url.hostname !== "video" || !["source", "output"].includes(kind))
       return new Response(null, { status: 404 });
-    const task = id === "dubbing" ? null : engine.task(id);
+    const product = id?.startsWith("product-");
+    const task = product || id === "dubbing" ? null : engine.task(id);
     const file =
-      id === "dubbing" ? dubbing?.media(kind) : kind === "output"
+      product ? productVideo.media(id.slice(8),kind) : id === "dubbing" ? dubbing?.media(kind) : kind === "output"
         ? task.outputPath
         : task.source.type === "local"
           ? task.source.path
@@ -281,6 +338,11 @@ function mediaResponse(request) {
 }
 
 async function launch() {
+  activity=new (require("./activity-log.cjs").ActivityLog)(app.getPath("userData"));
+  events=require("./activity-events.cjs").activityEvents(activity);
+  activity.write("软件运行","info","启动视频工具箱","版本 "+app.getVersion());
+  app.on("render-process-gone",(_e,_wc,details)=>activity.write("软件运行","error","页面进程退出",details.reason));
+  app.on("child-process-gone",(_e,details)=>activity.write("软件运行","warn","组件退出",details.type+" · "+details.reason));
   store = new Store(
     app.getPath("userData"),
     path.join(app.getPath("videos"), "字幕擦除"),
@@ -315,20 +377,13 @@ async function launch() {
     version: app.getVersion(),
     enabled: app.isPackaged || smoke,
     onChange: (value) => {
+      if(value.error)activity.write("软件运行","error","更新异常",require("./activity-log.cjs").diagnostic(value.error));
       if (win && !win.isDestroyed())
         win.webContents.send("updates:state", value);
     },
     prepareInstall: () => {
-      if (
-        engine.busy ||
-        engine.tasks.some((task) =>
-          ["queued", "uploading", "submitting", "downloading"].includes(
-            task.state,
-          ),
-        )
-      ) {
-        throw new Error("请等待当前排队、上传或下载完成后再安装更新。");
-      }
+      if (activeProcessing()) throw new Error("请等待视频处理、翻译配音或其他进行中的任务完成后再安装更新。");
+      if (pendingDrafts.size) throw new Error("请先保存未完成的字幕或增强参数，再安装更新。");
       engine.suspended = true;
       clearTimeout(engine.timer);
       engine.commit();
@@ -369,6 +424,26 @@ async function launch() {
     },
   });
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  win.on("close", event => {
+    const processing = activeProcessing();
+    if ((!processing && !pendingDrafts.size) || smoke) return;
+    const unsaved = [];
+    if (pendingDrafts.has("enhance")) unsaved.push("画质增强参数");
+    if (pendingDrafts.has("dubbing")) unsaved.push("字幕修改");
+    const detail = [];
+    if (unsaved.length) detail.push("未保存的" + unsaved.join("和") + "将在退出后丢失。");
+    if (processing) detail.push("退出将中断本地操作。已提交的云端视频任务会继续运行，重新打开后可查询进度。");
+    const choice = dialog.showMessageBoxSync(win, {
+      type: "warning",
+      title: "退出视频工具箱",
+      message: processing ? "有任务正在执行，确定退出吗？" : "有修改尚未保存，确定退出吗？",
+      detail: detail.join("\n"),
+      buttons: ["返回工具箱", "退出软件"],
+      defaultId: 0,
+      cancelId: 0,
+    });
+    if (choice !== 1) event.preventDefault();
+  });
   win.webContents.on("will-navigate", (event) => event.preventDefault());
   win.webContents.session.setPermissionRequestHandler(
     (_contents, _permission, callback) => callback(false),
@@ -416,6 +491,7 @@ else {
     .whenReady()
     .then(launch)
     .catch(async (error) => {
+      activity?.write("软件运行","error","启动失败",require("./activity-log.cjs").diagnostic(error));
       if (smoke) {
         process.stderr.write(`${error.stack}\n`);
         app.exit(1);
@@ -429,6 +505,6 @@ else {
       });
       app.quit();
     });
-  app.on("before-quit", () => engine?.stop());
+  app.on("will-quit", () => engine?.stop());
   app.on("window-all-closed", () => app.quit());
 }

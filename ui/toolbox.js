@@ -7,9 +7,98 @@
   let selectedId = null;
   let previewKey = "";
   let draft = {};
+  let draftId = null;
   let version = "standard";
   let pending = false;
   let errorMessage = "";
+  let messageKind = "";
+  const drafts = new Map();
+  const checkedJobs = new Set();
+  let reportedDrafts = null;
+  function reportDrafts() {
+    const value = drafts.size > 0;
+    if (reportedDrafts !== value) {
+      reportedDrafts = value;
+      api.markDrafts?.("enhance", value);
+    }
+  }
+  const presets = {
+    general: { version: "standard", settings: { scene: "common", enhance_style: "balanced", resolution: "1080p" } },
+    quick: { version: "fast", settings: { resolution: "1080p" } },
+    old: { version: "standard", settings: { scene: "old_film", resolution: "1080p" } },
+    professional: { version: "professional", settings: { resolution: "4k", bit_depth: 10, codec: "h265" } },
+  };
+  function unsubmitted(item) {
+    return item && item.kind === "enhance" && ["draft", "error"].includes(item.state) && !item.taskId && !item.resultURL && !item.cloudOutput && !item.outputPath;
+  }
+  function cacheDraft() {
+    const current = task();
+    if (!unsubmitted(current) || draftId !== selectedId) return;
+    const config = { version, settings: { ...draft } };
+    const same = version === current.options.version && JSON.stringify(Object.entries(draft).sort()) === JSON.stringify(Object.entries(current.options.settings).sort());
+    if (same) drafts.delete(selectedId);
+    else drafts.set(selectedId, config);
+    reportDrafts();
+  }
+  function setupControls() {
+    const toolbar = document.createElement("div");
+    toolbar.className = "batch-toolbar";
+    toolbar.innerHTML = '<label><input id="enhanceSelectAll" type="checkbox"> 全选待开始</label><span id="enhanceBatchCount" class="batch-count"></span><button id="enhanceBatchStart" type="button" class="button subtle" aria-describedby="enhanceBatchCount">批量开始</button>';
+    $("enhanceList").before(toolbar);
+    const controls = document.createElement("div");
+    controls.className = "preset-control";
+    controls.innerHTML = '<label for="enhancePreset">常用预设</label><select id="enhancePreset"><option value="">选择预设</option><option value="general">通用清晰 · 1080P</option><option value="quick">快速增强 · 1080P</option><option value="old">老片修复 · 1080P</option><option value="professional">专业输出 · 4K / 10 bit</option></select><button id="enhanceApplyBatch" type="button" class="button subtle">参数应用到勾选视频</button><p id="enhanceDraftHint" class="help-text"></p>';
+    $("enhanceFields").before(controls);
+    installPresetCards("enhancePreset", [["general", "✧", "通用清晰"], ["quick", "ϟ", "快速增强"], ["old", "▤", "老片修复"], ["professional", "◈", "专业输出"]]);
+    $("enhanceCompare").textContent = "原片 / 成片对比";
+    const specs = document.createElement("p");
+    specs.id = "enhanceSpecs";
+    specs.className = "enhance-specs help-text";
+    $("enhanceMessage").before(specs);
+    const progress = document.createElement("progress");
+    progress.id = "enhanceProgress";
+    progress.className = "enhance-progress";
+    progress.max = 100;
+    progress.setAttribute("aria-label", "画质增强任务进度");
+    $("enhanceMessage").after(progress);
+    $("enhanceSelectAll").addEventListener("change", (event) => {
+      for (const item of snapshot.tasks.filter(unsubmitted)) {
+        if (event.target.checked) checkedJobs.add(item.id);
+        else checkedJobs.delete(item.id);
+      }
+      render();
+    });
+    $("enhancePreset").addEventListener("change", (event) => {
+      const preset = presets[event.target.value];
+      if (!preset || !unsubmitted(task()) || pending) return;
+      version = preset.version;
+      draft = { ...preset.settings };
+      $("enhanceVersion").value = version;
+      cacheDraft();
+      renderFields();
+      render();
+      event.target.value = "";
+    });
+    $("enhanceApplyBatch").addEventListener("click", () => action(async () => {
+      const ids = snapshot.tasks.filter((item) => checkedJobs.has(item.id) && unsubmitted(item)).map((item) => item.id);
+      if (!ids.length || !unsubmitted(task()) || pending) return;
+      if (!$("enhanceForm").reportValidity()) return;
+      if (!window.confirm(`将当前增强版本和全部参数应用到勾选的 ${ids.length} 个视频？会替换它们原有的增强设置。`)) return;
+      cacheDraft();
+      const config = { version, settings: { ...draft } };
+      pending = true;
+      render();
+      try {
+        await api.updateOptionsBatch(ids, config, "enhance");
+        for (const id of ids) drafts.delete(id);
+        snapshot = await api.getState();
+        select(selectedId);
+        errorMessage = `已将参数应用到 ${ids.length} 个视频。`;
+        messageKind = "success";
+      } finally { pending = false; render(); }
+    }));
+    $("enhanceBatchStart").addEventListener("click", () => startBatch());
+  }
   const statuses = {
     draft: "待开始",
     queued: "排队中",
@@ -230,7 +319,9 @@
   }
   function showError(error) {
     errorMessage = error?.message || String(error);
+    messageKind = "error";
     $("enhanceMessage").textContent = errorMessage;
+    $("enhanceMessage").dataset.kind = "error";
   }
   async function action(fn) {
     try {
@@ -261,7 +352,7 @@
   function renderFields() {
     const element = $("enhanceFields");
     element.replaceChildren();
-    for (const group of ["画面", "输出", "专业输出", "任务高级设置"]) {
+    for (const group of ["输出", "画面", "专业输出", "任务高级设置"]) {
       const fields = definitions.filter(
         (field) => field.group === group && available(field),
       );
@@ -327,6 +418,8 @@
               delete draft[key];
             renderFields();
           }
+          cacheDraft();
+          renderSpecs();
         });
         if (
           draft.scene === "old_film" &&
@@ -347,18 +440,38 @@
   }
   function render() {
     const jobs = snapshot.tasks.filter((item) => item.kind === "enhance");
+    for (const id of checkedJobs)
+      if (!jobs.some((item) => item.id === id && unsubmitted(item))) checkedJobs.delete(id);
+    for (const id of drafts.keys())
+      if (!jobs.some((item) => item.id === id && unsubmitted(item))) drafts.delete(id);
+    reportDrafts();
     if (!jobs.some((item) => item.id === selectedId))
       selectedId = jobs[0]?.id || null;
     const current = task();
+    $("enhanceAdd").disabled = pending;
+    $("enhanceAddURL").disabled = pending;
     $("enhanceList").innerHTML = jobs.length
       ? jobs
           .map(
             (item) =>
-              `<div class="enhance-task ${item.id === selectedId ? "selected" : ""}"><button data-job="${escape(item.id)}">${escape(item.name)}<small>${escape(statuses[item.state] || item.state)}</small></button>${["draft", "error", "completed", "cloud_failed", "download_error"].includes(item.state) ? `<button data-remove-job="${escape(item.id)}" aria-label="移除任务">×</button>` : ""}</div>`,
+              `<div class="enhance-task ${item.id === selectedId ? "selected" : ""}">${unsubmitted(item) ? `<input class="task-check" type="checkbox" data-check-job="${escape(item.id)}" aria-label="勾选 ${escape(item.name)}" ${checkedJobs.has(item.id) ? "checked" : ""} ${pending ? "disabled" : ""}>` : ""}<button data-job="${escape(item.id)}" title="${escape(item.name)}" ${pending ? "disabled" : ""}><span class="enhance-task-name">${escape(item.name)}</span><small>${escape(statuses[item.state] || item.state)}${drafts.has(item.id) ? " · 参数待保存" : ""}</small></button>${["draft", "error", "completed", "cloud_failed", "download_error"].includes(item.state) ? `<button data-remove-job="${escape(item.id)}" aria-label="移除任务" ${pending ? "disabled" : ""}>×</button>` : ""}</div>`,
           )
           .join("")
       : '<p class="help-text">添加视频后，任务显示在这里。</p>';
+    const waiting = jobs.filter(unsubmitted).length;
+    const batchHint = pending ? "处理中，请稍候" : !waiting ? "暂无可选视频" : !checkedJobs.size ? "请先勾选视频" : "";
+    $("enhanceBatchCount").textContent = batchHint || `已选 ${checkedJobs.size} / ${waiting}`;
+    $("enhanceSelectAll").checked = Boolean(waiting && waiting === checkedJobs.size);
+    $("enhanceSelectAll").indeterminate = checkedJobs.size > 0 && checkedJobs.size < waiting;
+    $("enhanceSelectAll").disabled = pending || !waiting;
+    $("enhanceBatchStart").disabled = pending || !checkedJobs.size;
+    $("enhanceBatchStart").title = batchHint || "仅开始已勾选的视频";
+    $("enhanceApplyBatch").disabled = pending || !unsubmitted(current) || !checkedJobs.size;
+    $("enhancePreset").disabled = pending || !unsubmitted(current);
+    syncPresetCards("enhancePreset", Object.keys(presets).find((key) => presets[key].version === version && Object.entries(presets[key].settings).every(([name, value]) => draft[name] === value)) || "");
+    $("enhanceApplyBatch").title = batchHint || (!unsubmitted(current) ? "请先选择可编辑任务" : "将当前参数应用到勾选视频");
     $("enhanceTitle").textContent = current?.name || "视频预览";
+    $("enhanceTitle").title = current?.name || "";
     const hasPreview = Boolean(
       current?.sourcePreview || current?.outputPreview,
     );
@@ -375,7 +488,7 @@
     $("enhanceCopyCloud").hidden = !current?.cloudOutput;
     $("enhanceFolderLabel").textContent = snapshot.settings.outputDir || "";
     $("enhanceVersion").disabled =
-      !current || !["draft", "error"].includes(current.state);
+      pending || !unsubmitted(current);
     const label =
       current?.state === "completed"
         ? "已完成"
@@ -388,8 +501,8 @@
               : current?.canUnqueue
                 ? "取消排队"
                 : ["draft", "error"].includes(current?.state)
-                  ? "开始增强"
-                  : statuses[current?.state] || "开始增强";
+                  ? "增强当前视频"
+                  : statuses[current?.state] || "增强当前视频";
     $("enhanceStart").textContent = label;
     $("enhanceStart").disabled =
       pending ||
@@ -405,7 +518,7 @@
       ) ||
       (current.state === "submission_unknown" && !current.canRestoreSubmission);
     $("enhanceSave").disabled =
-      !current || !["draft", "error"].includes(current.state);
+      pending || !unsubmitted(current);
     const progress = Number.isFinite(current?.progress)
       ? ` ${current.progress}%`
       : "";
@@ -414,9 +527,15 @@
       current?.error ||
       current?.cloudOutput ||
       (current ? `${statuses[current.state] || ""}${progress}` : "");
+    $("enhanceMessage").dataset.kind = errorMessage ? messageKind : current?.error ? "error" : "";
+    const moving = ["queued", "uploading", "submitting", "processing", "query_error", "download_pending", "downloading"].includes(current?.state);
+    $("enhanceProgress").hidden = !moving;
+    if (["uploading", "downloading"].includes(current?.state) && Number.isFinite(current?.progress)) $("enhanceProgress").value = current.progress;
+    else $("enhanceProgress").removeAttribute("value");
+    renderSpecs();
     for (const input of $("enhanceFields").querySelectorAll("input, select"))
       input.disabled =
-        !current ||
+        pending || !current ||
         !["draft", "error"].includes(current.state) ||
         (draft.scene === "old_film" &&
           [
@@ -449,15 +568,29 @@
     }
   }
   function select(id) {
+    cacheDraft();
     errorMessage = "";
     selectedId = id;
     const current = task();
-    version = current?.options.version || "standard";
-    draft = { ...(current?.options.settings || {}) };
+    const config = drafts.get(id) || current?.options;
+    version = config?.version || "standard";
+    draft = { ...(config?.settings || {}) };
+    draftId = id;
     $("enhanceVersion").value = version;
     previewKey = "";
     renderFields();
     render();
+  }
+  function renderSpecs() {
+    const current = task();
+    const input = current?.width && current?.height ? `${current.width} × ${current.height}` : "尺寸待读取";
+    const duration = current?.duration ? ` · ${Math.round(current.duration * 10) / 10} 秒` : "";
+    const config = unsubmitted(current) ? { version, settings: draft } : current?.options || { version, settings: draft };
+    const settings = config.settings;
+    const output = [settings.resolution ? settings.resolution.toUpperCase() : settings.resolution_limit ? `短边 ${settings.resolution_limit} px` : "默认分辨率", settings.fps ? `${settings.fps} fps` : "默认帧率", settings.codec?.toUpperCase() || "默认编码", settings.bit_depth ? `${settings.bit_depth} bit` : settings.pix_fmt ? "16 bit" : "默认色深"];
+    const max = config.version === "generative" ? "1080 × 1920" : "1440 × 2560";
+    $("enhanceSpecs").textContent = current ? `输入：${input}${duration}；输出设置：${output.join(" · ")}。输入短边至少 360 px，最大 ${max}（支持横竖屏）；16 位输入最长 40 秒。${settings.codec === "exr" ? " EXR / ZIP 结果请在成片文件夹查看。" : ""}` : "添加视频后查看输入与输出规格。";
+    $("enhanceDraftHint").textContent = drafts.has(selectedId) ? "参数尚未保存，切换视频会保留；开始处理时自动保存。" : "参数已保存，开始前可继续调整。";
   }
   function setPreview(which) {
     const current = task();
@@ -478,16 +611,17 @@
     $("enhanceView").hidden = next !== "enhance";
     $("ttsView").hidden = next !== "tts";
     $("dubbingView").hidden = next !== "dubbing";
+    $("productView").hidden = next !== "product";
     if(next !== "dubbing") { $("dubVideo").pause(); $("dubAudio").pause(); $("dubCueAudio")?.pause(); }
     if (next !== "tts") { $("ttsAudio").pause(); $("ttsSampleAudio").pause(); }
     if (next !== "subtitle") $("video").pause();
     if (next !== "enhance") $("enhanceVideo").pause();
+    if (next === "subtitle" && id) window.dispatchEvent(new CustomEvent("subtitle-select-task", { detail: id }));
     if (next === "enhance") {
       if (id) {
         snapshot = await api.getState();
-        selectedId = id;
       }
-      select(selectedId);
+      select(id || selectedId);
     }
   }
   window.toolbox = Object.freeze({
@@ -508,9 +642,19 @@
     version = event.target.value;
     draft =
       version === task()?.options.version ? { ...task().options.settings } : {};
+    cacheDraft();
     renderFields();
+    renderSpecs();
   });
   $("enhanceList").addEventListener("click", async (event) => {
+    if (pending) return;
+    const checkbox = event.target.closest("[data-check-job]");
+    if (checkbox) {
+      if (checkbox.checked) checkedJobs.add(checkbox.dataset.checkJob);
+      else checkedJobs.delete(checkbox.dataset.checkJob);
+      render();
+      return;
+    }
     const remove = event.target.closest("[data-remove-job]");
     if (remove) {
       await action(() => api.remove(remove.dataset.removeJob));
@@ -524,6 +668,7 @@
     pending = true;
     $("enhanceAdd").disabled = true;
     errorMessage = "正在导入视频…";
+    messageKind = "";
     render();
     await new Promise(requestAnimationFrame);
     try {
@@ -532,6 +677,8 @@
       if (ids?.length) {
         await refresh();
         select(ids[0]);
+        errorMessage = `已导入 ${ids.length} 个视频。`;
+        messageKind = "success";
       }
     } catch (error) {
       showError(error);
@@ -545,6 +692,7 @@
     importVideos(() => api.pickFiles("enhance")),
   );
   $("enhanceAddURL").addEventListener("click", () => {
+    if (pending) return;
     $("enhanceURL").value = "";
     $("enhanceURLError").textContent = "";
     $("enhanceURLDialog").showModal();
@@ -603,22 +751,33 @@
   );
   async function save() {
     const current = task();
-    if (!current) return false;
-    await api.updateOptions(current.id, { version, settings: draft });
+    if (!unsubmitted(current)) return false;
+    const config = { version, settings: { ...draft } };
+    await api.updateOptions(current.id, config);
+    const saved = snapshot.tasks.find((item) => item.id === current.id);
+    if (saved) saved.options = config;
+    cacheDraft();
     return true;
   }
-  $("enhanceForm").addEventListener("submit", (event) => {
+  $("enhanceForm").addEventListener("submit", async (event) => {
     event.preventDefault();
-    action(async () => {
+    if (pending) return;
+    pending = true;
+    render();
+    try {
       await save();
-      $("enhanceMessage").textContent = "参数已保存";
-    });
+      errorMessage = "参数已保存";
+      messageKind = "success";
+    } catch (error) { showError(error); }
+    finally { pending = false; render(); }
   });
   $("enhanceStart").addEventListener("click", async () => {
     const current = task();
     if (!current || pending) return;
+    if (unsubmitted(current) && !$("enhanceForm").reportValidity()) return;
     errorMessage = "";
     pending = true;
+    render();
     try {
       if (["draft", "error"].includes(current.state)) {
         await save();
@@ -632,6 +791,37 @@
       render();
     }
   });
+  async function startBatch() {
+    if (pending) return;
+    cacheDraft();
+    const jobs = snapshot.tasks.filter((item) => unsubmitted(item) && checkedJobs.has(item.id));
+    if (!jobs.length) return;
+    if (!snapshot.hasKey) {
+      $("settingsBtn").click();
+      return;
+    }
+    if (!$("enhanceForm").reportValidity()) return;
+    if (!window.confirm(`即将开始画质增强，共 ${jobs.length} 个视频。将保存各视频待存的参数并依次处理，是否继续？`)) return;
+    pending = true;
+    errorMessage = "正在保存参数并加入增强队列…";
+    messageKind = "";
+    render();
+    try {
+      for (const item of jobs) {
+        const config = drafts.get(item.id);
+        if (config) {
+          await api.updateOptions(item.id, structuredClone(config));
+          const saved = snapshot.tasks.find((entry) => entry.id === item.id);
+          if (saved) saved.options = structuredClone(config);
+          drafts.delete(item.id);
+        }
+      }
+      await api.start(jobs.map((item) => item.id));
+      errorMessage = `已将 ${jobs.length} 个视频加入增强队列。`;
+      messageKind = "success";
+    } catch (error) { showError(error); }
+    finally { pending = false; render(); }
+  }
   async function refresh() {
     snapshot = await api.getState();
     render();
@@ -639,11 +829,10 @@
   api.onState((value) => {
     snapshot = value;
     if (!task()) {
-      selectedId =
-        snapshot.tasks.find((item) => item.kind === "enhance")?.id || null;
-      select(selectedId);
+      select(snapshot.tasks.find((item) => item.kind === "enhance")?.id || null);
     } else render();
   });
+  setupControls();
   refresh();
   setInterval(() => {
     if (mode === "enhance") render();

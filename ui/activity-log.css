@@ -1,0 +1,27 @@
+#activityDialog[open]{display:flex;flex-direction:column;gap:14px;width:min(970px,94vw);height:min(740px,88vh);padding:22px;overflow:hidden}
+.log-bar,.log-filters{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.log-bar>:first-child{margin:0 auto 0 0}
+.log-bar small,#logCount,.log-row time{color:var(--muted);font-size:12px}
+#logClear,#logNotice[data-error]{color:var(--danger)}
+.log-filters input{min-width:150px;flex:1;background:var(--card);border:1px solid var(--line);border-radius:9px;color:var(--text);padding:10px 12px;font:inherit}
+.log-filters input:focus{outline:2px solid var(--accent)}
+.log-filters input::placeholder{color:var(--muted)}
+.log-filters select{width:auto}
+#logRows{min-height:0;flex:1;overflow:auto;border:1px solid var(--line);border-radius:12px;padding:0 14px;scrollbar-gutter:stable}
+.log-row{border-bottom:1px solid var(--line);font-size:13px;padding:11px 0}
+.log-row:last-child{border-bottom:none}
+.log-row summary{display:grid;grid-template-columns:138px 48px 104px minmax(0,1fr) auto;gap:9px;align-items:center;cursor:pointer}
+.log-row summary:hover,.log-row summary:focus-visible{color:var(--accent)}
+.log-row summary::after{content:"详情 ⌄";color:var(--muted);font-size:12px}
+.log-row[open] summary::after{content:"收起 ⌃"}
+.log-row b{font-size:12px;text-align:center;padding:4px;border-radius:6px;background:var(--accent-soft);color:var(--accent)}
+.log-row[data-level=error] b{color:var(--danger);background:var(--danger-soft)}
+.log-row[data-level=success] b{background:#12856120;color:#138660}
+.log-row[data-level=warn] b{background:#be810d21;color:#a56800}
+[data-theme=dark] .log-row[data-level=success] b{color:#65e4ba}
+[data-theme=dark] .log-row[data-level=warn] b{color:#ffc663}
+.log-row p{overflow-wrap:anywhere;line-height:1.7;margin:10px 0}
+.log-row summary span{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+#logRows>p{text-align:center;padding:40px 0;color:var(--muted)}
+@media(max-width:1080px){#studioNav button{padding:7px 6px;font-size:12px}#studioNav .studio-brand{margin-right:4px}}
+@media(max-width:760px){.log-row summary{grid-template-columns:1fr 46px 96px}.log-row summary span{grid-column:1/3}}
