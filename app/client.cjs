@@ -165,7 +165,10 @@ class Client {
           AbortSignal.timeout(60000),
         ]),
       });
-      const data = await response.json();
+      const data = await response.json().catch(error=>{
+        if(response.status===429)throw Object.assign(Error("服务限流，请稍后重试。"),{limited:true,definite:true});
+        throw error;
+      });
       if (!response.ok || data.success !== true) {
         const error = new Error(
           safeMessage(
@@ -173,6 +176,7 @@ class Client {
             key,
           ),
         );
+        error.limited = response.status === 429;
         error.definite =
           data.success === false ||
           (response.status >= 400 &&
@@ -185,6 +189,7 @@ class Client {
       return data;
     } catch (error) {
       const wrapped = new Error(safeMessage(error, key));
+      wrapped.limited = !!error.limited;
       wrapped.definite = error.definite === true;
       throw wrapped;
     }
@@ -239,6 +244,11 @@ class Client {
     )
       throw new Error("画质增强接口无效。");
     return this.json(`/api/v1/tools/${route}`, body, signal);
+  }
+  async terminate(id,signal) {
+    const data=await this.json("/api/v1/tasks/terminate",{task_ids:[id]},signal);
+    if(!data.result?.terminated_tasks?.some(item=>item.task_id===id))
+      throw Error("云端未确认取消，任务可能已经开始计算。请查看原任务状态。");
   }
   query(id, signal) {
     return this.json(

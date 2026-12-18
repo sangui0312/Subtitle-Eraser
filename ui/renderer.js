@@ -7,6 +7,7 @@ const removable = new Set([
   "draft",
   "error",
   "completed",
+  "canceled",
   "cloud_failed",
   "download_error",
 ]);
@@ -22,6 +23,7 @@ const statuses = {
   download_pending: "等待下载",
   download_error: "下载待重试",
   completed: "已完成",
+  canceled:"云端已取消",
   cloud_failed: "处理失败",
   error: "待调整",
 };
@@ -182,7 +184,9 @@ function selectTask(id) {
   currentView = "source";
   render();
 }
+let queueTasks=[];
 function receive(value) {
+  queueTasks=value.tasks;
   state = {
     ...value,
     tasks: value.tasks.filter((task) => task.kind !== "enhance"),
@@ -202,7 +206,7 @@ function renderTasks() {
     <div class="task-item ${task.id === selectedId ? "selected" : ""}" data-task="${task.id}" role="button" tabindex="0" aria-label="${escapeHTML(task.name)}，${statuses[task.state] || task.state}" aria-pressed="${task.id === selectedId}">
       ${unsubmitted(task) ? `<input class="task-check" type="checkbox" data-check-task="${task.id}" aria-label="勾选 ${escapeHTML(task.name)}" ${checkedTasks.has(task.id) ? "checked" : ""}>` : ""}
       <div class="task-thumb">${icon(task.state === "completed" ? "check" : "video")}</div>
-      <div class="task-info"><span class="task-name" title="${escapeHTML(task.name)}">${escapeHTML(task.name)}</span><div class="task-subline"><span class="task-pill ${task.state}">${statuses[task.state] || "等待中"}</span><span>${task.duration ? time(task.duration) : task.sourceType === "local" ? `${(task.size / 1024 ** 2).toFixed(1)} MB` : "网络视频"}</span></div></div>
+      <div class="task-info"><span class="task-name" title="${escapeHTML(task.name)}">${escapeHTML(task.name)}</span><div class="task-subline"><span class="task-pill ${task.state}">${task.paused?"已暂停查询":statuses[task.state] || "等待中"}</span><span>${task.duration ? time(task.duration) : task.sourceType === "local" ? `${(task.size / 1024 ** 2).toFixed(1)} MB` : "网络视频"}</span></div></div>
       ${removable.has(task.state) ? `<button class="remove-task" data-remove="${task.id}" title="移除任务记录" aria-label="移除任务记录">${icon("close")}</button>` : ""}
     </div>`,
         )
@@ -383,6 +387,8 @@ function renderSettings(task) {
     } else if (task.canUnqueue) {
       label = "取消排队";
       name = "close";
+    } else if (canManageQueue(task)) {
+      label="管理任务";name="video";
     } else if (!editable.has(task.state)) {
       label = statuses[task.state] || "处理中";
       disabled = true;
@@ -400,10 +406,10 @@ function renderStatus(task) {
     ? "添加视频后开始字幕擦除，成片将自动保存到本机"
     : "配置 API Key 后，即可开始字幕擦除";
   if (task) {
-    title = statuses[task.state] || "等待处理";
+    title = task.paused?"已暂停查询":statuses[task.state] || "等待处理";
     const details = {
       draft: "选择处理模式和擦除范围，确认参数后开始处理。",
-      queued: "等待前面的任务完成，将依次处理。",
+      queued: "等待可用的上传或云端名额。",
       uploading: "正在上传原视频，请保持网络连接。",
       submitting: "正在提交字幕擦除任务。",
       processing: "正在处理视频，完成后自动下载。",
@@ -419,7 +425,7 @@ function renderStatus(task) {
       error: "检查文件、网络和设置后，可再次开始。",
     };
     detail = task.error || details[task.state];
-    if (task.state === "query_error") detail += " 软件将自动继续查询原任务。";
+    if (task.state === "query_error" && !task.paused) detail += " 软件将自动继续查询原任务。";
     if (task.state === "completed") detail = task.outputPath;
   }
   if (state.credentialError) detail = state.credentialError;
@@ -432,10 +438,10 @@ function renderStatus(task) {
   $("statusDetail").title = detail;
   $("taskStatus").classList.toggle(
     "failed",
-    Boolean(task?.error || state.fatalError || state.credentialError),
+    Boolean((task?.error && !task.paused && !["canceled","draft"].includes(task.state)) || state.fatalError || state.credentialError),
   );
   const moving =
-    task &&
+    task && !task.paused &&
     [
       "uploading",
       "downloading",
@@ -477,6 +483,7 @@ function elapsedDuration(milliseconds) {
 }
 setInterval(() => renderElapsed(), 1000);
 function render() {
+  renderQueue();
   document.documentElement.dataset.theme = state.settings.theme;
   $("footerNote").textContent =
     `v${state.version || "1.0.0"} · 任务自动保存 · 成片自动下载`;
@@ -568,7 +575,7 @@ async function startTasks(ids) {
     .filter(Boolean);
   if (!jobs.length) return;
   if (jobs.some((task) => !unsubmitted(task))) return;
-  if (jobs.length > 1 && !window.confirm(`即将开始字幕擦除，共 ${jobs.length} 个视频，按各自已保存参数依次处理。是否继续？`)) return;
+  if (jobs.length > 1 && !window.confirm(`即将开始字幕擦除，共 ${jobs.length} 个视频，按各自已保存参数和队列并发设置处理。是否继续？`)) return;
   if (
     jobs.some(
       (task) =>
@@ -588,6 +595,7 @@ async function primaryAction() {
   const task = current();
   if (!task) return;
   if (task.state === "completed") return perform(() => api.reveal(task.id));
+  if (canManageQueue(task)) return openQueue(task.id);
   if (task.state === "queued") return perform(() => api.unqueue(task.id));
   if (
     ["download_error", "query_error", "submission_unknown"].includes(task.state)
@@ -1096,3 +1104,80 @@ api.onState(receive);
 perform(async () => {
   receive(await api.getState());
 });
+
+const queueFields={upload:"limitUpload",cloud:"limitCloud",download:"limitDownload"};
+for(const field of Object.values(queueFields)){
+  for(let i=1;i<=6;i++)$(field).add(new Option(String(i),String(i)));
+}
+function canManageQueue(t){
+  return ["uploading","submitting","processing","downloading","download_pending"].includes(t?.state);
+}
+function openQueue(id){
+  for(const [key,field] of Object.entries(queueFields))$(field).value=state.settings.concurrency[key];
+  $("queueNotice").textContent="";
+  $("queueDialog").showModal();
+  renderQueue();
+  const row=Array.from($("queueRows").children).find(el=>el.dataset.job===id);
+  row?.querySelector("button")?.focus();
+}
+$("queueOpen").onclick=$("settingsLimits").onclick=openQueue;
+$("queueClose").onclick=()=>$("queueDialog").close();
+async function queueAction(button,run){
+  button.disabled=true;
+  const note=$("queueNotice");
+  note.classList.remove("queue-error");
+  note.textContent="正在处理…";
+  try{note.textContent=await run();}
+  catch(e){note.classList.add("queue-error");note.textContent=e.message;}
+  finally{button.disabled=false;renderQueue();}
+}
+$("saveLimits").onclick=()=>queueAction($("saveLimits"),async()=>{
+  await api.limits(Object.fromEntries(Object.entries(queueFields).map(([key,id])=>[key,Number($(id).value)])));
+  return "并发设置已保存。";
+});
+$("unqueueAll").onclick=()=>{
+  if(confirm("取消字幕擦除和画质增强中所有尚未开始的排队任务？保留视频和参数，正在执行的任务不受影响。"))
+    queueAction($("unqueueAll"),async()=>"已取消排队 "+await api.unqueueAll()+" 项。");
+};
+function renderQueue(){
+  if(!$("queueDialog").open)return;
+  const list=queueTasks.filter(t=>!["draft","completed","canceled","cloud_failed","error"].includes(t.state));
+  const waiting=list.filter(t=>t.canUnqueue).length;
+  $("unqueueAll").disabled=!waiting;
+  $("queueCounts").textContent="排队 "+waiting+" · 上传 "+list.filter(t=>t.state==="uploading").length+" · 云端跟踪 "+list.filter(t=>!t.paused&&["submitting","processing","query_error"].includes(t.state)).length+" · 下载 "+list.filter(t=>t.state==="downloading").length+(state.limitedUntil>Date.now()?" · 服务限流，稍后继续提交":"");
+  const rows=$("queueRows");
+  const signature=JSON.stringify(list.map(t=>[t.id,t.state,t.canceling,t.paused,t.error,t.canUnqueue,t.canRestoreSubmission]));
+  if(rows.dataset.signature===signature)return;
+  rows.dataset.signature=signature;
+  rows.replaceChildren();
+  if(!list.length)rows.textContent="暂无进行中或待恢复的任务";
+  for(const t of list){
+    const row=document.createElement("div"),info=document.createElement("div");
+    const name=document.createElement("strong"),status=document.createElement("small");
+    name.textContent=name.title=t.name;
+    status.textContent=(t.kind==="enhance"?"画质增强":"字幕擦除")+" · "+(t.canceling?"正在处理请求…":t.paused?"已暂停查询":statuses[t.state])+(t.error?" · "+t.error:"");
+    row.dataset.job=t.id;
+    info.append(name,status);row.append(info);rows.append(row);
+    function action(label,reason,run,success){
+      const button=document.createElement("button");
+      button.className="button subtle";button.textContent=label;button.title=reason||label;
+      button.onclick=()=>{
+        if(reason&&!confirm(t.name+"\n"+reason))return;
+        queueAction(button,async()=>{await run();return success;});
+      };
+      row.append(button);
+    }
+    if(t.canceling)continue;
+    if(t.canUnqueue)action("取消排队","",()=>api.unqueue(t.id),"已保留视频和参数。");
+    if(["uploading","downloading","download_pending"].includes(t.state)){
+      const upload=t.state==="uploading";
+      action(upload?"停止上传":"停止下载",upload?"停止上传并返回待开始？":"停止下载并清理未完成的文件？稍后可重新下载。",()=>api.cancelTask(t.id,"stop"),upload?"上传已停止。":"下载已停止。");
+    }
+    if(["processing","query_error","submitting"].includes(t.state)){
+      if(!t.paused)action("停止等待","只暂停本地查询，云端仍可能继续处理并计费。确认停止等待？",()=>api.cancelTask(t.id,"pause"),"已停止等待，可恢复查询。");
+      action("申请取消","仅排队或准备中的云端任务可能取消成功。提交中的任务需先等待回执，费用以平台账单为准。继续？",()=>api.cancelTask(t.id,"terminate"),"云端已确认取消。");
+    }
+    if(t.state==="download_error"||t.state==="query_error"||t.canRestoreSubmission)
+      action(t.canRestoreSubmission?"恢复原请求":t.state==="download_error"?"重新下载":"恢复查询",t.canRestoreSubmission?"提交结果未知，请先核对平台记录。继续恢复原请求？":"",()=>api.retry(t.id),"已请求恢复。");
+  }
+}

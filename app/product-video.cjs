@@ -38,7 +38,12 @@ function register({handle,dialog,win,shell,profile,log=()=>{},report=()=>{},medi
   const script=[path.join(resourceDir,"app.asar.unpacked","app","product-video.py"),path.join(__dirname,"product-video.py")].find(f=>fs.existsSync(f));
   const sources=new Map();
   const taskLimit=24;
-  let busy=false;
+  let busy=false,activeRender=null;
+  handle("product:stop",id=>{
+    if(!activeRender||activeRender.id!==id)throw Error("当前视频已结束或尚未开始处理。");
+    fs.writeFileSync(activeRender.marker,"stop",{flag:"wx"});
+    activeRender.stopped=true;
+  });
   const locked=fn=>async(...args)=>{
     if(busy)throw Error("正在处理视频，请稍候。");
     busy=true;
@@ -177,14 +182,22 @@ function register({handle,dialog,win,shell,profile,log=()=>{},report=()=>{},medi
     const temp=path.join(path.dirname(d.filePath),".product-"+randomUUID()+"."+ext);
     try{
       const {source,width,height,duration,fps,hasAudio}=selected;
-      await render({source,width,height,duration,fps,hasAudio,...settings,ffmpeg:path.join(dir,"ffmpeg.exe"),target:temp},selected.id);
+      activeRender={id:selected.id,marker:temp+".stop",stopped:false};
+      try{
+        await render({source,width,height,duration,fps,hasAudio,...settings,ffmpeg:path.join(dir,"ffmpeg.exe"),target:temp,stopFile:activeRender.marker},selected.id);
+      }catch(e){if(!activeRender.stopped)throw e;}
+      if(activeRender.stopped)return null;
       if(!fs.statSync(temp).size)throw Error("未生成有效视频。");
       // COPYFILE_EXCL avoids overwriting a file created after the Save dialog.
       fs.copyFileSync(temp,d.filePath,fs.constants.COPYFILE_EXCL);
       selected.output=d.filePath;selected.changed=false;
       save();
       return {name:path.basename(selected.output)};
-    }finally{if(fs.existsSync(temp))fs.unlinkSync(temp);}
+    }finally{
+      const marker=activeRender?.marker;activeRender=null;
+      if(marker&&fs.existsSync(marker))fs.unlinkSync(marker);
+      if(fs.existsSync(temp))fs.unlinkSync(temp);
+    }
   }));
   handle("product:reveal",id=>{
     const output=sources.get(id)?.output;

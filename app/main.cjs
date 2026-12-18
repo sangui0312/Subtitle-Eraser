@@ -58,7 +58,8 @@ app.disableHardwareAcceleration();
 
 function snapshot() {
   return {
-    settings: store.data.settings,
+    settings: {...store.data.settings,concurrency:engine.limits},
+    limitedUntil:engine.limitedUntil,
     hasKey: Boolean(apiKey),
     credentialError,
     fatalError: engine.fatalError || "",
@@ -99,6 +100,7 @@ function snapshot() {
         task.state === "submission_unknown" &&
         Boolean(task.request) &&
         Date.now() - task.submittedAt <= 23 * 3600000,
+      paused:!!task.paused,canceling:engine.canceling.has(task.id),
       canUnqueue: task.state === "queued" && !task.request,
     })),
   };
@@ -236,6 +238,9 @@ function installIPC() {
   handle("tasks:start", (ids) => engine.enqueue(ids));
   handle("tasks:retry", (id) => engine.retry(id));
   handle("tasks:remove", (id) => engine.remove(id));
+  handle("tasks:cancel",(id,action)=>engine.cancel(id,action));
+  handle("tasks:unqueue-all",()=>engine.cancelAllQueued());
+  handle("settings:limits",input=>engine.setLimits(input));
   handle("tasks:unqueue", (id) => engine.cancelQueued(id));
   handle("files:reveal", (id) => {
     const task = engine.task(id);

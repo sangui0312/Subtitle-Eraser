@@ -1,7 +1,7 @@
 "use strict";
 const {diagnostic}=require("./activity-log.cjs");
 const tools={tts:"字幕配音",dub:"视频翻译配音",product:"商品视频处理",updates:"软件运行"};
-const stages={draft:"待开始",queued:"已排队",uploading:"上传中",submitting:"提交中",processing:"云端处理中",download_pending:"等待下载",downloading:"下载中",completed:"处理完成",submission_unknown:"提交状态未知",error:"提交失败",cloud_failed:"云端处理失败",query_error:"查询失败",download_error:"下载失败"};
+const stages={canceled:"云端已取消",draft:"待开始",queued:"已排队",uploading:"上传中",submitting:"提交中",processing:"云端处理中",download_pending:"等待下载",downloading:"下载中",completed:"处理完成",submission_unknown:"提交状态未知",error:"提交失败",cloud_failed:"云端处理失败",query_error:"查询失败",download_error:"下载失败"};
 const actions={
   tts:{generate:"生成配音",export:"导出 WAV",import:"导入字幕",drop:"拖入字幕",sample:"试听音色",check:"测试连接","test-save":"测试连接"},
   dub:{pick:"导入视频",drop:"拖入视频","drop-many":"批量导入",subtitles:"导入字幕",recognize:"识别原声",ocr:"识别画面字幕",translate:"翻译",review:"审查译文",correct:"重新翻译","back-translate":"回译",synth:"生成配音",fit:"适配时长","mix-preview":"合成预览",export:"导出",batch:"批量处理"},
@@ -25,14 +25,14 @@ function activityEvents(log){
       for(const id of previous.keys())if(!active.has(id))previous.delete(id);
       for(const t of list){
         const bucket=Math.floor((t.progress||0)/25)*25;
-        const key=t.state+":"+bucket+":"+!!t.error;
+        const key=t.state+":"+!!t.paused+":"+bucket+":"+!!t.error;
         if(previous.get(t.id)===key)continue;
         previous.set(t.id,key);
         const enhance=t.kind==="enhance",opts=t.options||{};
         const settings=enhance?params(opts,["version"])+" "+params(opts.settings,["resolution","bitrate_level","bitrate","fps","scene","enhance_style","resolution_limit","color_style","skin_smoothing","face_sharpness","glare_suppression","bit_depth","codec","pix_fmt","dynamic_range"]):
           params(opts,["mode","selection","encodeMode"])+" 选区数 "+(opts.rects?.length||0);
-        log.write(enhance?"画质增强":"字幕擦除",t.error?"error":t.state==="completed"?"success":"info",
-          (stages[t.state]||"状态变化")+(bucket?" "+bucket+"%":""),[t.name,settings,t.error&&diagnostic(t.error)].filter(Boolean).join(" · "));
+        log.write(enhance?"画质增强":"字幕擦除",t.paused||t.state==="canceled"||t.state==="draft"?"info":t.error?"error":t.state==="completed"?"success":"info",
+          (t.paused?"已停止等待":stages[t.state]||"状态变化")+(bucket?" "+bucket+"%":""),[t.name,settings,t.error&&diagnostic(t.error)].filter(Boolean).join(" · "));
       }
     });
   }

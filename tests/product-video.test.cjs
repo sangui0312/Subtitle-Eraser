@@ -87,6 +87,10 @@ test("product video dialog path tracks movement, recolors, exports real alpha, a
   const job={...input,id:state.added[0].id,batch:true};
   assert.match(await restored.get("product:preview")(job),/^data:image\/png;base64,/);
   await restored.get("product:folder")();
+  const interrupted=restored.get("product:export")(job);
+  await restored.get("product:stop")(job.id);
+  assert.equal(await interrupted,null);
+  assert.ok(!fs.readdirSync(asset).some(name=>name.startsWith(".product-")));
   const collision=path.join(asset,"样片-换色.mp4");
   fs.writeFileSync(collision,"keep");
   assert.equal((await restored.get("product:export")(job)).name,"样片-换色 (2).mp4");

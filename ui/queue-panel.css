@@ -25,3 +25,16 @@
 .region-warning { margin: 10px 0; padding: 10px 12px; border: 1px solid #b58b3644; border-radius: 8px; background: #dca52e12; }
 .region-warning p { margin: 0 0 6px; font-size: 12px; line-height: 1.6; }
 @media (max-width: 640px) { .preset-cards { gap: 6px; } .batch-toolbar button { width: 100%; } .selection-feedback { left: 6px; right: 6px; font-size: 11px; padding: 6px; } }
+
+#queueDialog {width:min(730px,94vw);max-height:88vh;overflow:auto;padding:22px}
+#queueDialog .panel-heading,.queue-limits,#queueRows>div {display:flex;align-items:center;justify-content:space-between;gap:10px}
+.queue-limits {flex-wrap:wrap;margin:14px 0;padding:12px;background:var(--soft);border-radius:10px}
+.queue-limits select {width:62px;margin-left:8px}
+#queueNotice {min-height:20px;margin:6px 0;color:var(--accent);overflow-wrap:anywhere}
+#queueNotice.queue-error {color:var(--danger,#db5252);font-weight:600}
+#queueRows {overflow:auto;max-height:45vh}
+#queueRows>div {padding:12px 0;border-top:1px solid var(--line)}
+#queueRows>div>div {min-width:0;flex:1}
+#queueRows strong {display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#queueRows small {display:block;margin-top:5px;overflow-wrap:anywhere}
+#queueRows button {flex:none}

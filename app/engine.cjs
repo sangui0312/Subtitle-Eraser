@@ -133,7 +133,10 @@ class Engine {
     pollMs = 15000,
   }) {
     Object.assign(this, { store, client, hasKey, identity, onChange, pollMs });
-    this.busy = false;
+    this.active=new Map();
+    this.canceling=new Set();
+    this.nextQuery=new Map();
+    this.limitedUntil=0;
     this.stopped = false;
     this.controller = new AbortController();
     const normalized = this.tasks.map((task) =>
@@ -163,6 +166,7 @@ class Engine {
     });
     for (const task of this.tasks) {
       task.progress = null;
+      if(task.state==="canceled" || task.paused && task.taskId)continue;
       if (task.taskId) {
         if (
           !["completed", "cloud_failed", "download_error", "error"].includes(
@@ -186,6 +190,18 @@ class Engine {
     }
     this.store.save();
   }
+  get busy(){return this.active.size>0 || this.canceling.size>0;}
+  get limits(){return {upload:2,cloud:3,download:2,...this.store.data.settings.concurrency};}
+  setLimits(input){
+    const next={};
+    for(const key of ["upload","cloud","download"]){
+      if(!Number.isInteger(input?.[key])||input[key]<1||input[key]>6)throw Error("并发数须为 1–6 的整数。");
+      next[key]=input[key];
+    }
+    this.store.data.settings.concurrency=next;
+    this.commit();this.schedule(0);
+  }
+  signal(task){return this.active.get(task.id)?.controller.signal || this.controller.signal;}
   get tasks() {
     return this.store.data.tasks;
   }
@@ -400,6 +416,8 @@ class Engine {
   retry(id) {
     const task = this.task(id);
     if (!this.hasKey()) throw new Error("请先配置 API Key。");
+    if(this.canceling.has(id)||this.active.has(id))throw Error("任务状态切换中，请稍候。");
+    this.nextQuery.delete(id);
     if (task.state === "submission_unknown") {
       if (!task.request || Date.now() - task.submittedAt > 23 * 3600000) {
         throw new Error(
@@ -414,12 +432,45 @@ class Engine {
       ["query_error", "download_error"].includes(task.state)
     ) {
       this.patch(task, {
-        state: task.resultURL ? "download_pending" : "processing",
+        paused:false,state: task.resultURL ? "download_pending" : "processing",
         error: "",
         finishedAt: null,
       });
     } else throw new Error("当前任务无法恢复，请查看任务状态。");
     this.schedule(0);
+  }
+  cancelAllQueued(){
+    const jobs=this.tasks.filter(t=>t.state==="queued"&&!t.request);
+    for(const t of jobs)t.state="draft";
+    this.commit();return jobs.length;
+  }
+  async cancel(id,action){
+    const task=this.task(id),work=this.active.get(id);
+    if(this.canceling.has(id))throw Error("正在取消，请稍候。");
+    const cloud=["processing","query_error","submitting"].includes(task.state);
+    const local=["uploading","downloading","download_pending"].includes(task.state);
+    if(!((action==="stop"&&local)||(cloud&&["pause","terminate"].includes(action))))
+      throw Error("任务阶段已变化，请核对当前状态。");
+    this.canceling.add(id);this.onChange();
+    try{
+      if(work){
+        // A submission needs its receipt before it can safely be terminated.
+        if(task.state!=="submitting")work.controller.abort();
+        await work.promise;
+      }
+      if(local)return;
+      if(!task.taskId)throw Error("尚未取得任务 ID，请核对提交结果，勿重复提交。");
+      if(action==="pause"){
+        this.patch(task,{state:"query_error",paused:true,error:"已停止本地等待，云端仍可能运行并计费。可恢复查询。"});
+      }else{
+        if(task.identity && task.identity!==this.identity())throw Error("请使用提交任务时的密钥。");
+        await this.client.terminate(task.taskId,this.controller.signal);
+        this.patch(task,{state:"canceled",paused:false,finishedAt:Date.now(),error:"云端已确认取消，费用以服务端账单为准。"});
+      }
+    }finally{
+      if(local&&task.state==="download_pending")this.patch(task,{state:"download_error",error:"已停止下载，可恢复。"});
+      this.nextQuery.delete(id);this.canceling.delete(id);this.onChange();this.schedule(0);
+    }
   }
   cancelQueued(id) {
     const task = this.task(id);
@@ -443,6 +494,7 @@ class Engine {
     ) {
       throw new Error("任务仍在执行或等待核对，请完成后移除记录。");
     }
+    this.nextQuery.delete(id);
     this.store.data.tasks = this.tasks.filter((item) => item.id !== id);
     this.commit();
   }
@@ -473,8 +525,9 @@ class Engine {
           videoURL = await this.client.upload(
             task.source.path,
             this.progress(task),
-            this.controller.signal,
+            this.signal(task),
           );
+          this.signal(task).throwIfAborted();
         }
         const config = task.options;
         let request = {
@@ -514,14 +567,15 @@ class Engine {
         });
       }
       this.patch(task, { state: "submitting", progress: null });
+      this.schedule(0);
       const response =
         task.kind === "enhance"
           ? await this.client.submitEnhance(
               task.requestRoute,
               task.request,
-              this.controller.signal,
+              this.signal(task),
             )
-          : await this.client.submit(task.request, this.controller.signal);
+          : await this.client.submit(task.request, this.signal(task));
       if (!response.task_id || typeof response.task_id !== "string")
         throw new Error("提交响应缺少任务 ID，请恢复原请求或在控制台核对。");
       this.patch(task, {
@@ -531,6 +585,10 @@ class Engine {
       });
     } catch (error) {
       if (this.stopped) return;
+      if(this.signal(task).aborted && task.state==="uploading"){
+        this.patch(task,{state:"draft",startedAt:null,progress:null,error:"上传已取消，未提交云端。"});return;
+      }
+      if(error.limited)this.limitedUntil=Date.now()+60000;
       const uncertain = task.state === "submitting" && !error.definite;
       this.patch(task, {
         state: uncertain ? "submission_unknown" : "error",
@@ -544,15 +602,18 @@ class Engine {
     try {
       const response = await this.client.query(
         task.taskId,
-        this.controller.signal,
+        this.signal(task),
       );
+      this.signal(task).throwIfAborted();
       const timestamps = {};
       if (Number.isFinite(response.created_at) && response.created_at > 0)
         timestamps.cloudCreatedAt = response.created_at * 1000;
       if (Number.isFinite(response.finished_at) && response.finished_at > 0)
         timestamps.cloudFinishedAt = response.finished_at * 1000;
       Object.assign(task, timestamps);
-      if (response.status === "failed") {
+      if(["terminated","cancelled","canceled"].includes(response.status)){
+        this.patch(task,{state:"canceled",finishedAt:Date.now(),error:"云端任务已取消。"});
+      } else if (response.status === "failed") {
         this.patch(task, {
           state: "cloud_failed",
           finishedAt: Date.now(),
@@ -581,12 +642,14 @@ class Engine {
           expiresAt: response.expires_at || 0,
           error: "",
         });
-        await this.download(task);
-      } else if (["running", "pending", "queued"].includes(response.status)) {
+        if(this.downloading()<this.limits.download)await this.download(task);
+        else this.schedule(0);
+      } else if (["running", "pending", "queued","preparing"].includes(response.status)) {
         this.patch(task, { state: "processing", error: "" });
       } else throw new Error("云端返回了暂时无法识别的状态，稍后继续查询。");
     } catch (error) {
-      if (!this.stopped)
+      if(error.limited)this.limitedUntil=Date.now()+60000;
+      if (!this.stopped && !this.signal(task).aborted)
         this.patch(task, { state: "query_error", error: safeMessage(error) });
     }
   }
@@ -652,8 +715,9 @@ class Engine {
         task.resultURL,
         partial,
         this.progress(task),
-        this.controller.signal,
+        this.signal(task),
       );
+      this.signal(task).throwIfAborted();
       if (
         task.kind === "enhance" &&
         task.options.settings.codec === "exr" &&
@@ -720,7 +784,7 @@ class Engine {
         this.patch(task, {
           state: "download_error",
           finishedAt: Date.now(),
-          error: safeMessage(error),
+          error: this.signal(task).aborted?"已停止下载，可恢复。":safeMessage(error),
           progress: null,
         });
     }
@@ -730,34 +794,55 @@ class Engine {
     clearTimeout(this.timer);
     this.timer = setTimeout(
       () =>
-        this.pump().catch((error) => {
+        this.pump(true).catch((error) => {
           this.fatalError = safeMessage(error);
           this.onChange();
         }),
       delay,
     );
   }
-  async pump() {
-    if (this.stopped || this.suspended || this.busy || !this.hasKey()) return;
-    const task =
-      this.tasks.find((item) => TRACKED.has(item.state)) ||
-      this.tasks.find((item) => item.state === "queued");
-    if (!task) return;
-    this.busy = true;
-    try {
-      if (task.state === "queued") await this.submit(task);
-      else if (task.state === "download_pending") await this.download(task);
-      else await this.query(task);
-    } finally {
-      this.busy = false;
-      const waiting = this.tasks.some((item) => TRACKED.has(item.state));
-      this.schedule(waiting ? this.pollMs : 0);
+  downloading(){return this.tasks.filter(t=>t.state==="downloading").length;}
+  async pump(timed=false) {
+    if(this.stopped||this.suspended||!this.hasKey())return;
+    const limits=this.limits,now=Date.now(),jobs=[];
+    let cloud=this.tasks.filter(t=>!t.paused&&["uploading","submitting","processing","query_error"].includes(t.state)).length;
+    let uploads=this.tasks.filter(t=>t.state==="uploading").length;
+    for(const task of this.tasks){
+      const id=task.id;
+      if(task.paused||this.active.has(id)||this.canceling.has(id))continue;
+      let method;
+      if(task.state==="queued"){
+        const local=task.source.type==="local"&&!task.request;
+        if(cloud>=limits.cloud || now<this.limitedUntil || local&&uploads>=limits.upload)continue;
+        cloud++;if(local)uploads++;method="submit";
+      }else if(task.state==="download_pending"){
+        if(this.downloading()>=limits.download)continue;
+        method="download";
+      }else if(TRACKED.has(task.state)){
+        if(timed&&(this.nextQuery.get(id)||0)>now)continue;
+        method="query";
+      }else continue;
+      const work={controller:new AbortController()};
+      this.active.set(id,work);
+      work.promise=this[method](task).finally(()=>{
+        this.active.delete(id);
+        if(["processing","query_error"].includes(task.state))
+          this.nextQuery.set(id,Date.now()+this.pollMs);
+        else this.nextQuery.delete(id);
+        if(!this.stopped)this.schedule(0);
+      });
+      jobs.push(work.promise);
     }
+    const due=this.tasks.filter(t=>!t.paused&&!this.active.has(t.id)&&!this.canceling.has(t.id)&&this.nextQuery.has(t.id)).map(t=>this.nextQuery.get(t.id));
+    if(now<this.limitedUntil&&this.tasks.some(t=>t.state==="queued"))due.push(this.limitedUntil);
+    if(due.length)this.schedule(Math.max(1,Math.min(...due)-now));
+    await Promise.all(jobs);
   }
   stop() {
     this.stopped = true;
     clearTimeout(this.timer);
     this.controller.abort();
+    for(const work of this.active.values())work.controller.abort();
   }
 }
 

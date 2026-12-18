@@ -113,6 +113,7 @@
       <button data-page="tts">字幕配音</button><button data-page="dubbing">视频翻译配音</button><button data-page="product">商品视频处理</button>
       <button id="toggleTasks" hidden aria-expanded="true">收起左栏</button>
       <button id="studioTheme" title="切换明暗主题" aria-label="切换主题"><svg><use href="#i-moon"/></svg></button>
+      <button id="queueOpen" title="查看字幕擦除和画质增强队列，取消任务或调整并发">队列</button>
       <button id="studioLogs" title="查看、筛选和导出本机运行日志">运行日志</button>
       <button id="studioSettings" title="设置访问密钥、清理临时文件或检查更新"><svg><use href="#i-settings"/></svg>设置</button>
     </nav>
@@ -168,6 +169,7 @@
           <div id="productList" aria-label="商品视频任务列表"></div>
           <p id="productTasksEmpty" class="help-text">还没有视频任务</p>
           <button id="productBatch" class="button primary" disabled>批量开始</button>
+          <button id="productStop" class="button subtle" hidden>停止当前处理</button>
           <button id="productRetry" class="button subtle" hidden>重试失败任务</button>
         </aside>
         <main class="panel enhance-preview product-preview">
@@ -473,7 +475,7 @@
           <div class="panel-heading">
             <div>
               <h2>视频任务 <span id="taskCount" class="count">0</span></h2>
-              <p>添加视频，依次处理</p>
+              <p>添加视频，按队列处理</p>
             </div>
             <span class="live-dot" title="任务记录保存在本机"></span>
           </div>
@@ -792,6 +794,14 @@
       <div id="logRows" tabindex="0" aria-label="运行记录"></div>
       <div class="log-bar"><small>仅保存在本机 · 最多 14 天或 50 MB · 导出前请检查文件名</small><button id="logPrev" class="text-button">上一页</button><button id="logNext" class="text-button">下一页</button></div>
     </dialog>
+    <dialog id="queueDialog" aria-labelledby="queueTitle">
+      <div class="panel-heading"><h2 id="queueTitle">视频处理队列</h2><button class="button subtle" id="queueClose">关闭</button></div>
+      <p class="help-text">字幕擦除和画质增强共用队列。云端名额包括正在上传、提交的任务。调低上限不会中断已开始的任务。</p>
+      <div class="queue-limits"><label>同时上传<select id="limitUpload"></select></label><label>云端名额<select id="limitCloud"></select></label><label>同时下载<select id="limitDownload"></select></label><button id="saveLimits" class="button subtle">保存并发</button></div>
+      <div class="panel-heading"><span id="queueCounts"></span><button class="text-button" id="unqueueAll">取消全部排队</button></div>
+      <p role="status" id="queueNotice"></p>
+      <div id="queueRows"></div>
+    </dialog>
     <dialog id="settingsDialog">
       <form id="settingsForm">
         <div class="dialog-heading">
@@ -808,6 +818,7 @@
           </button>
         </div>
         <h3>视频去字幕 / 视频高清</h3>
+        <button type="button" class="button subtle" id="settingsLimits">任务队列与并发设置</button>
         <label for="apiKeyInput" class="field-label">API Key</label
         ><input
           id="apiKeyInput"

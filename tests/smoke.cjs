@@ -678,6 +678,11 @@ async function run({ win, engine, store, safeStorage, updates }) {
     "saved notice dismissal",
   );
   await screenshot("02-region-light.png");
+  await execute('document.getElementById("queueOpen").click()');
+  await until('document.getElementById("queueDialog").open && document.getElementById("limitUpload").value==="2"',"queue defaults");
+  await execute('document.getElementById("limitDownload").value="1";document.getElementById("saveLimits").click()');
+  await until('document.getElementById("queueNotice").textContent.includes("已保存")',"queue save");
+  await execute('document.getElementById("queueClose").click()');
   const [copyTarget] = engine.addFiles([fixture], "subtitle");
   await until('document.querySelectorAll("[data-check-task]").length===2',"add a destination for copying regions");
   await execute('document.getElementById("subtitleSelectAll").click()');
@@ -692,6 +697,13 @@ async function run({ win, engine, store, safeStorage, updates }) {
     '/^已耗时 [1-9][0-9]*秒$/.test(document.getElementById("elapsedTime").textContent)',
     "live elapsed time while uploading",
   );
+  await execute('document.getElementById("startBtn").click()');
+  await until('document.getElementById("queueDialog").open && document.getElementById("queueRows").textContent.includes("停止上传")',"manage current upload");
+  await execute('document.querySelector("#queueRows button").click()');
+  await until('document.getElementById("queueNotice").textContent.includes("上传已停止")',"stop upload via queue");
+  assert.equal(task.state,"draft");
+  assert.equal(submits.length,0);
+  await execute('document.getElementById("queueClose").click();document.getElementById("startBtn").click()');
   const deadline = Date.now() + 15000;
   while (task.state !== "completed" && Date.now() < deadline) await sleep(100);
   if (task.state !== "completed") {

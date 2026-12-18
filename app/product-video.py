@@ -1,6 +1,7 @@
 """Offline, first-frame-guided product segmentation for one continuous shot."""
 import json
 import math
+import os
 import subprocess
 import sys
 
@@ -117,6 +118,8 @@ def render(cfg):
                 count = 0
                 try:
                     while True:
+                        if cfg.get("stopFile") and os.path.isfile(cfg["stopFile"]):
+                            raise RuntimeError("已取消本机处理。")
                         data = read_frame(dec.stdout, w * h * 3)
                         if data is None:
                             break

@@ -572,6 +572,7 @@ test("serial queue waits for cloud completion and freezes submitted options", as
   const { engine, calls } = setup(t);
   const first = engine.addURL("https://example.com/a.mp4");
   const second = engine.addURL("https://example.com/b.mp4");
+  engine.setLimits({upload:1,cloud:1,download:1});
   engine.enqueue([first.id, second.id]);
   await engine.pump();
   assert.equal(second.state, "queued");
@@ -777,4 +778,108 @@ test("client sends official bearer JSON requests and recognizes explicit rejecti
     client.submit(body),
     (error) => error.definite === false,
   );
+});
+
+test("parallel upload cancellation isolates peers and bulk unqueue preserves input", async t=>{
+  const {engine,root,calls}=setup(t,{upload:(file,progress,signal)=>new Promise((resolve,reject)=>{
+    signal.addEventListener("abort",()=>reject(signal.reason));
+    if(file.endsWith("b.mp4"))resolve("mediakit://fixture");
+  })});
+  const jobs=engine.addFiles(["a","b","c"].map(n=>{
+    const file=path.join(root,n+".mp4");fs.writeFileSync(file,"fixture");return file;
+  }),"subtitle");
+  engine.enqueue(jobs.map(j=>j.id));
+  const run=engine.pump();
+  const uploading=jobs.filter(j=>j.state==="uploading");
+  assert.equal(uploading.length,2);
+  assert.equal(engine.cancelAllQueued(),1);
+  await engine.cancel(uploading.find(j=>j.name!=="b.mp4").id,"stop");
+  await run;
+  assert.equal(calls.submits.length,1);
+  assert.equal(jobs.filter(j=>j.state==="draft").length,2);
+  assert.ok(jobs.every(j=>fs.existsSync(j.source.path)));
+});
+
+test("pause and resume preserve original ID, cloud rejection never marks canceled",async t=>{
+  const {engine,client,calls}=setup(t,{query:async()=>({status:"running"})});
+  const job=engine.addURL("https://example.com/cloud.mp4");
+  engine.enqueue([job.id]);await engine.pump();
+  await engine.cancel(job.id,"pause");
+  assert.equal(job.paused,true);
+  engine.retry(job.id);await engine.pump();
+  assert.equal(job.state,"processing");
+  assert.equal(calls.submits.length,1);
+  client.terminate=Client.prototype.terminate;
+  client.json=async()=>({result:{terminated_tasks:[{task_id:"other"}]}});
+  await assert.rejects(engine.cancel(job.id,"terminate"));
+  assert.equal(job.state,"processing");
+  client.json=async()=>({result:{terminated_tasks:[{task_id:job.taskId}]}});
+  await engine.cancel(job.id,"terminate");
+  assert.equal(job.state,"canceled");
+});
+
+test("stop download removes partial and retry reuses cloud result",async t=>{
+  const {engine,client,calls}=setup(t);
+  const job=engine.addURL("https://example.com/download.mp4");
+  engine.enqueue([job.id]);await engine.pump();
+  const download=client.download;
+  client.download=(url,file,progress,signal)=>new Promise((resolve,reject)=>{
+    fs.writeFileSync(file,"partial");signal.addEventListener("abort",()=>reject(signal.reason));
+  });
+  const run=engine.pump();await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(job.state,"downloading");
+  await engine.cancel(job.id,"stop");await run;
+  assert.equal(job.state,"download_error");
+  assert.ok(!fs.existsSync(job.outputPath+".part"));
+  client.download=download;engine.retry(job.id);await engine.pump();
+  assert.equal(job.state,"completed");assert.equal(calls.submits.length,1);
+});
+
+test("cloud cap and rate limit hold pending work",async t=>{
+  const {engine}=setup(t,{submit:async()=>{throw Object.assign(Error("429"),{limited:true,definite:true});}});
+  assert.throws(()=>engine.setLimits({upload:0,cloud:1,download:1}));
+  engine.setLimits({upload:2,cloud:1,download:1});
+  const jobs=["a","b"].map(n=>engine.addURL("https://example.com/"+n+".mp4"));
+  engine.enqueue(jobs.map(j=>j.id));await engine.pump();await engine.pump();
+  assert.ok(engine.limitedUntil>Date.now());
+  assert.equal(jobs.filter(j=>j.state==="queued").length,1);
+});
+
+test("cancel during submit waits for receipt and does not resubmit",async t=>{
+  let release,terminated;
+  const {engine}=setup(t,{
+    submit:()=>new Promise(resolve=>{release=resolve;}),
+    terminate:async id=>{terminated=id;}
+  });
+  const job=engine.addURL("https://example.com/new.mp4");
+  engine.enqueue([job.id]);
+  const running=engine.pump();
+  const stopping=engine.cancel(job.id,"terminate");
+  assert.equal(job.state,"submitting");
+  await assert.rejects(engine.cancel(job.id,"terminate"),/正在取消/);
+  release({task_id:"receipt"});
+  await Promise.all([running,stopping]);
+  assert.equal(terminated,"receipt");
+  assert.equal(job.state,"canceled");
+});
+
+test("subtitle and enhance share a single download slot",async t=>{
+  let release;
+  const {engine,client}=setup(t);
+  client.submitEnhance=async()=>({task_id:"enhance-1"});
+  const save=client.download;
+  client.download=async(...args)=>{
+    await new Promise(resolve=>{release=resolve;});
+    return save(...args);
+  };
+  engine.setLimits({upload:2,cloud:2,download:1});
+  const jobs=["subtitle","enhance"].map(kind=>engine.addURL("https://example.com/"+kind+".mp4",kind));
+  for(const job of jobs)engine.enqueue([job.id]);
+  await engine.pump();
+  const running=engine.pump();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(jobs.filter(j=>j.state==="downloading").length,1);
+  assert.equal(jobs.filter(j=>j.state==="download_pending").length,1);
+  release();await running;client.download=save;await engine.pump();
+  assert.ok(jobs.every(j=>j.state==="completed"));
 });

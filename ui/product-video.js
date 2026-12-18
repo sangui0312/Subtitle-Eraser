@@ -15,6 +15,7 @@
     return [l,t,r,b].every(n=>Number.isFinite(n)&&n>=0&&n<=1)&&r-l>=.03&&b-t>=.03;
   };
   const inputsValid=job=>job.settings.productMode==="cutout"||(+job.settings.productTolerance>=8&&+job.settings.productTolerance<=70&&Number.isInteger(+job.settings.productTolerance));
+  let stopRequested=false;
   let running=false,folder="",previewing=false,saveTimer;
   const video=$("productVideo"),effect=$("productEffect");
   const all=()=>[...tasks.values()],checked=()=>all().filter(j=>j.checked);
@@ -97,6 +98,9 @@
     $("productAll").disabled=!tasks.size||locked();
     $("productChecked").textContent="已选 "+count+" / "+tasks.size;
     $("productApply").disabled=!editable||!inputsValid(job)||!selectedJobs.some(j=>j!==job);
+    $("productStop").hidden=!exporting;
+    $("productStop").disabled=stopRequested;
+    $("productStop").textContent=stopRequested?"正在停止…":running?"停止当前及后续任务":"停止当前处理";
     $("productBatch").disabled=!count||locked();
     $("productBatch").textContent=running?"正在批量处理…":count?"批量开始 · "+count:"批量开始";
     $("productBatch").title=count?"依次处理勾选的视频":"请先勾选视频";
@@ -253,7 +257,7 @@
   });
   async function processJob(job,batch=false){
     job.queued=false;job.failed=false;
-    exporting=job;job.progress=null;job.error=false;job.message=folder?"正在本机处理…":"请选择成片保存位置。";picking=false;drag=null;refresh();
+    stopRequested=false;exporting=job;job.progress=null;job.error=false;job.message=folder?"正在本机处理…":"请选择成片保存位置。";picking=false;drag=null;refresh();
     try{
       await persist();
       const result=await api.export({...payload(job),batch});
@@ -312,12 +316,18 @@
       for(const [i,j] of jobs.entries()){
         importNote("正在处理 "+(i+1)+" / "+jobs.length+" · "+j.name);
         await processJob(j,true);
+        if(stopRequested){importNote("已停止批量处理，未完成任务保留在列表中。");return;}
         j.checked=!!j.failed;
       }
       const failed=jobs.filter(j=>j.failed).length;
       importNote("处理完成 · 成功 "+(jobs.length-failed)+" · 失败 "+failed,!!failed);
-    }finally{running=false;refresh();}
+    }finally{jobs.forEach(j=>j.queued=false);running=false;refresh();}
   }
+  $("productStop").onclick=async()=>{
+    if(!exporting||!confirm("停止当前商品视频处理和本批后续任务？已完成的文件会保留。"))return;
+    const job=exporting;stopRequested=true;refresh();
+    try{await api.stop(job.id);}catch(e){if(exporting===job){stopRequested=false;importNote(e.message,true);refresh();}}
+  };
   $("productBatch").onclick=()=>batch(checked());
   $("productRetry").onclick=()=>batch(all().filter(j=>j.failed));
   $("productOpen").onclick=async()=>{

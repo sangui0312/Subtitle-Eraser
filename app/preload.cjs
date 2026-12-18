@@ -19,6 +19,7 @@ contextBridge.exposeInMainWorld(
     temporaryMedia: () => invoke("workspace:temporary-media"),
     clearTemporaryMedia: () => invoke("workspace:clear-temporary-media"),
     productVideo:Object.freeze({
+      stop:id=>invoke("product:stop",id),
       pick:()=>invoke("product:pick"),
       drop:files=>invoke("product:drop",Array.from(files,file=>webUtils.getPathForFile(file))),
       folder:()=>invoke("product:folder"),
@@ -106,6 +107,9 @@ contextBridge.exposeInMainWorld(
     start: (ids) => invoke("tasks:start", ids),
     retry: (id) => invoke("tasks:retry", id),
     remove: (id) => invoke("tasks:remove", id),
+    cancelTask:(id,action)=>invoke("tasks:cancel",id,action),
+    unqueueAll:()=>invoke("tasks:unqueue-all"),
+    limits:input=>invoke("settings:limits",input),
     unqueue: (id) => invoke("tasks:unqueue", id),
     reveal: (id) => invoke("files:reveal", id),
     chooseFolder: () => invoke("settings:folder"),

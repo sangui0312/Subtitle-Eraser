@@ -111,6 +111,7 @@
     download_pending: "等待下载",
     download_error: "下载待重试",
     completed: "已完成",
+    canceled:"云端已取消",
     cloud_failed: "处理失败",
     error: "待调整",
   };
@@ -454,7 +455,7 @@
       ? jobs
           .map(
             (item) =>
-              `<div class="enhance-task ${item.id === selectedId ? "selected" : ""}">${unsubmitted(item) ? `<input class="task-check" type="checkbox" data-check-job="${escape(item.id)}" aria-label="勾选 ${escape(item.name)}" ${checkedJobs.has(item.id) ? "checked" : ""} ${pending ? "disabled" : ""}>` : ""}<button data-job="${escape(item.id)}" title="${escape(item.name)}" ${pending ? "disabled" : ""}><span class="enhance-task-name">${escape(item.name)}</span><small>${escape(statuses[item.state] || item.state)}${drafts.has(item.id) ? " · 参数待保存" : ""}</small></button>${["draft", "error", "completed", "cloud_failed", "download_error"].includes(item.state) ? `<button data-remove-job="${escape(item.id)}" aria-label="移除任务" ${pending ? "disabled" : ""}>×</button>` : ""}</div>`,
+              `<div class="enhance-task ${item.id === selectedId ? "selected" : ""}">${unsubmitted(item) ? `<input class="task-check" type="checkbox" data-check-job="${escape(item.id)}" aria-label="勾选 ${escape(item.name)}" ${checkedJobs.has(item.id) ? "checked" : ""} ${pending ? "disabled" : ""}>` : ""}<button data-job="${escape(item.id)}" title="${escape(item.name)}" ${pending ? "disabled" : ""}><span class="enhance-task-name">${escape(item.name)}</span><small>${escape(item.paused?"已暂停查询":statuses[item.state] || item.state)}${drafts.has(item.id) ? " · 参数待保存" : ""}</small></button>${["draft", "error", "completed", "canceled", "cloud_failed", "download_error"].includes(item.state) ? `<button data-remove-job="${escape(item.id)}" aria-label="移除任务" ${pending ? "disabled" : ""}>×</button>` : ""}</div>`,
           )
           .join("")
       : '<p class="help-text">添加视频后，任务显示在这里。</p>';
@@ -503,7 +504,7 @@
                 : ["draft", "error"].includes(current?.state)
                   ? "增强当前视频"
                   : statuses[current?.state] || "增强当前视频";
-    $("enhanceStart").textContent = label;
+    $("enhanceStart").textContent = canManageQueue(current)?"管理任务":label;
     $("enhanceStart").disabled =
       pending ||
       !current ||
@@ -514,7 +515,7 @@
           "download_error",
           "query_error",
           "submission_unknown",
-        ].includes(current.state) || current.canUnqueue
+        ].includes(current.state) || current.canUnqueue || canManageQueue(current)
       ) ||
       (current.state === "submission_unknown" && !current.canRestoreSubmission);
     $("enhanceSave").disabled =
@@ -527,8 +528,8 @@
       current?.error ||
       current?.cloudOutput ||
       (current ? `${statuses[current.state] || ""}${progress}` : "");
-    $("enhanceMessage").dataset.kind = errorMessage ? messageKind : current?.error ? "error" : "";
-    const moving = ["queued", "uploading", "submitting", "processing", "query_error", "download_pending", "downloading"].includes(current?.state);
+    $("enhanceMessage").dataset.kind = errorMessage ? messageKind : current?.error && !current.paused && !["draft","canceled"].includes(current.state) ? "error" : "";
+    const moving = !current?.paused && ["queued", "uploading", "submitting", "processing", "query_error", "download_pending", "downloading"].includes(current?.state);
     $("enhanceProgress").hidden = !moving;
     if (["uploading", "downloading"].includes(current?.state) && Number.isFinite(current?.progress)) $("enhanceProgress").value = current.progress;
     else $("enhanceProgress").removeAttribute("value");
@@ -774,6 +775,7 @@
   $("enhanceStart").addEventListener("click", async () => {
     const current = task();
     if (!current || pending) return;
+    if (canManageQueue(current)) return openQueue(current.id);
     if (unsubmitted(current) && !$("enhanceForm").reportValidity()) return;
     errorMessage = "";
     pending = true;
@@ -801,7 +803,7 @@
       return;
     }
     if (!$("enhanceForm").reportValidity()) return;
-    if (!window.confirm(`即将开始画质增强，共 ${jobs.length} 个视频。将保存各视频待存的参数并依次处理，是否继续？`)) return;
+    if (!window.confirm(`即将开始画质增强，共 ${jobs.length} 个视频。将保存各视频待存的参数并按并发设置处理，是否继续？`)) return;
     pending = true;
     errorMessage = "正在保存参数并加入增强队列…";
     messageKind = "";
