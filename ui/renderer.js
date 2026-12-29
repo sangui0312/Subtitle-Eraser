@@ -1161,6 +1161,7 @@ function renderQueue(){
     function action(label,reason,run,success){
       const button=document.createElement("button");
       button.className="button subtle";button.textContent=label;button.title=reason||label;
+      button.dataset.guideAction=({"取消排队":"unqueue","停止上传":"transfer","停止下载":"transfer","停止等待":"pause","申请取消":"cancel"})[label]||"retry";
       button.onclick=()=>{
         if(reason&&!confirm(t.name+"\n"+reason))return;
         queueAction(button,async()=>{await run();return success;});

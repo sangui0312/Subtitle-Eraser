@@ -5,13 +5,14 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src media: https: http: blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
+      content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self' media: https: http: blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
     />
     <title>视频工具箱</title>
     <link rel="stylesheet" href="styles.css" />
     <link rel="stylesheet" href="studio.css" />
     <link rel="stylesheet" href="queue-panel.css" />
     <link rel="stylesheet" href="voice-panel.css" />
+    <script src="guide-scenes.js" defer></script>
     <script src="compare.js" defer></script>
     <script src="updates.js" defer></script>
     <script src="time-ranges.js" defer></script>
@@ -24,6 +25,12 @@
     <script src="activity-log.js" defer></script>
     <link rel="stylesheet" href="product-video.css" />
     <script src="product-video.js" defer></script>
+    <link rel="stylesheet" href="guide.css" />
+    <script src="guide-preview.js" defer></script>
+    <script src="guide-voice.js" defer></script>
+    <script src="guide-topics.js" defer></script>
+    <script src="guide.js" defer></script>
+    <script src="guide-help.js" defer></script>
   </head>
   <body>
     <svg
@@ -112,11 +119,18 @@
       <button data-page="subtitle">字幕擦除</button><button data-page="enhance">画质增强</button>
       <button data-page="tts">字幕配音</button><button data-page="dubbing">视频翻译配音</button><button data-page="product">商品视频处理</button>
       <button id="toggleTasks" hidden aria-expanded="true">收起左栏</button>
+      <button id="guideOpen" title="新手教程 · 观看当前工具的操作演示、练习或开启提示"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M10 8.5 16 12l-6 3.5Z" fill="currentColor"/></svg>新手教程</button>
+      <button id="helpOpen" title="搜索功能说明，或选择界面上的按钮听讲解（F1）">帮助中心</button>
       <button id="studioTheme" title="切换明暗主题" aria-label="切换主题"><svg><use href="#i-moon"/></svg></button>
       <button id="queueOpen" title="查看字幕擦除和画质增强队列，取消任务或调整并发">队列</button>
       <button id="studioLogs" title="查看、筛选和导出本机运行日志">运行日志</button>
       <button id="studioSettings" title="设置访问密钥、清理临时文件或检查更新"><svg><use href="#i-settings"/></svg>设置</button>
     </nav>
+    <aside id="liveGuide" hidden>
+      <b>操作提示</b><span id="liveText" role="status"></span>
+      <button id="liveLocate">指给我看</button><button id="liveWatch">观看教程</button>
+      <button id="liveStop" title="关闭提示并恢复专业模式">专业模式</button>
+    </aside>
     <section id="toolHome" class="tool-home">
       <header class="tool-header">
         <div>
@@ -128,6 +142,13 @@
           <button id="homeSettings" class="button subtle">设置</button>
         </div>
       </header>
+      <section id="welcomeGuide">
+        <div><h2>第一次用？跟着做一遍</h2>
+          <p>选择你想做的事，跟着鼠标练习。无需密钥，也不会上传你的文件。</p></div>
+        <button class="button primary" id="guideWelcome">▶　新手引导</button>
+        <button class="button subtle" id="guideDismiss" title="收起欢迎提示，仍可从顶部打开教程">直接使用</button>
+        <label><input type="checkbox" id="guideQuiet"> 下次不再提示</label>
+      </section>
       <div class="tool-grid">
         <button class="tool-card" data-open-tool="subtitle">
           <span class="tool-card-icon">✦</span><strong>字幕擦除</strong
@@ -1046,5 +1067,82 @@
       </div>
     </dialog>
     <div id="toast" class="toast" role="status" hidden></div>
+    <dialog id="guideHub" aria-labelledby="guideHubTitle">
+      <header><div><small>视频工具箱　/　新手教程</small><h2 id="guideHubTitle">你想做什么？</h2></div>
+        <button class="button subtle" id="hubClose">返回工作台</button></header>
+      <div id="guideDetailed"><button id="guideBrowse">详细教学 <small>按功能查找 · 女声讲解</small></button>
+        <button id="guideInspect">点哪里学哪里 <small>指向实际按钮，安全查看用途</small></button></div>
+      <div id="guideTypes" role="group" aria-label="学习方式">
+        <button data-kind="demo">自动演示<small>看鼠标操作</small></button>
+        <button data-kind="practice">跟随练习<small>在示例上动手试</small></button>
+        <button data-kind="live">操作提示<small>用自己的文件制作</small></button>
+      </div>
+      <p id="guideKindHint"></p>
+      <div id="guideRouteBar">
+        <div><strong id="guideRouteCount">已学 0 / 12 课</strong><progress id="guideRouteProgress" value="0" max="12" aria-label="全部课程学习进度"></progress></div>
+        <button class="button primary" id="guideStartRoute">从第一课开始</button>
+        <label id="guideAutoNextLabel"><input id="guideAutoNext" type="checkbox" checked> 自动播放下一课</label>
+      </div>
+      <button id="resumeGuide" hidden></button>
+      <div id="guideChoices"></div>
+      <footer><button id="guideHelp">常见问题与参数说明</button>
+        <button id="guideSimple">开启新手模式</button><button id="guideReset">重置学习进度</button></footer>
+      <section id="guideAnswers" hidden></section>
+    </dialog>
+    <dialog id="helpLibrary" aria-labelledby="helpTitle">
+      <header><h2 id="helpTitle">帮助中心</h2><button id="helpPick" class="button subtle">点哪里学哪里</button><button id="helpClose" class="button subtle">关闭</button></header>
+      <div class="helpColumns">
+        <aside>
+          <input type="search" id="helpSearch" autocomplete="off" placeholder="试试「没有字幕」「配音超时」" aria-label="搜索按钮、功能或问题">
+          <select id="helpGroup" aria-label="工具分类"><option value="">全部工具</option></select>
+          <small id="helpCount" role="status"></small>
+          <div id="helpList" aria-label="功能目录"></div>
+        </aside>
+        <article id="helpArticle">
+          <small id="helpSection"></small><h2 id="helpName"></h2>
+          <div id="helpDiagram" aria-label="功能示意"></div>
+          <p id="helpDescription"></p>
+          <section><b>举个例子</b><p id="helpExample"></p></section>
+          <section><b>使用条件与注意事项</b><p id="helpCondition"></p></section>
+          <button id="helpWatch">观看相关流程 →</button>
+        </article>
+      </div>
+      <footer>
+        <button id="helpPrev" class="button subtle">上一项</button><button id="helpNext" class="button subtle">下一项</button>
+        <button id="helpRead" class="button primary">播放女声讲解</button>
+        <progress id="helpProgress" value="0" max="1" aria-label="朗读进度"></progress>
+        <select id="helpSpeed" aria-label="讲解倍速"><option value="0.75">0.75×</option><option value="1">1×</option><option selected value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option></select>
+        <label><input id="helpAuto" type="checkbox"> 连续讲解</label>
+      </footer>
+    </dialog>
+    <div popover="manual" id="helpOverlay">
+      <div id="helpRing"></div>
+      <aside id="pickBar"><b>点哪里学哪里</b> 点击想了解的按钮，灰色也可以。不会执行操作。<button id="pickExit">退出 · Esc</button></aside>
+    </div>
+    <dialog id="guidePlayer" aria-label="新手教程演示">
+      <div id="guideStage" inert></div>
+      <div id="guideShield" aria-label="示例操作区">
+        <div id="guideSpot"></div><div id="guideBox"></div><div id="guideGoal"></div>
+        <div id="guidePulse"></div>
+        <svg id="guideCursor" viewBox="0 0 42 48" aria-hidden="true"><path d="M3 3 34 27 20 28 27 41 19 45 12 31 3 41Z" fill="white" stroke="#201a4e" stroke-width="2.4" stroke-linejoin="round"/></svg>
+        <aside id="guideNote" role="status"><small id="guideStep"></small><strong id="guideHeading"></strong><p id="guideBody"></p><span id="guideFeedback"></span></aside>
+      </div>
+      <div id="guideControls">
+        <progress id="guideTime" value="0" max="1" aria-label="教程进度"></progress>
+        <button id="guideMenu" title="返回教程目录">☰　教程目录</button>
+        <button id="guideBack">上一步</button><button id="guidePause">暂停</button><button id="guideNext">下一步</button>
+        <button id="guideAgain" title="重播这一步">↻ 重播</button>
+        <select id="guideSpeed" aria-label="播放速度"><option value="0.5">0.5×</option><option value="1">1×</option><option value="1.25" selected>1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option></select>
+        <label><input type="checkbox" id="guideMotion"> 动画</label>
+        <label id="guideSpeechLabel"><input type="checkbox" id="guideSpeech"> 讲解</label>
+        <button id="guideTry">跟随练习</button><button id="guideExit">退出教程</button>
+      </div>
+      <section id="guideFinish" hidden>
+        <small>练习结束</small><h2></h2><p></p>
+        <div id="guideCourseStatus" role="status"></div>
+        <div class="guide-finish-next"><button id="guideNextCourse" class="button primary">立即下一课</button><button id="guideAutoToggle" class="button subtle">暂停连续播放</button></div>
+        <div class="guide-finish-actions"><button id="guideRepeat" class="button subtle">重播本课</button><button id="guidePractice" class="button subtle">跟随练习</button><button id="guideReal" class="button subtle">开始实际操作</button></div>
+      </section>
+    </dialog>
   </body>
 </html>

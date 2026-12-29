@@ -34,7 +34,17 @@ async function run({ win, engine, store, safeStorage, updates }) {
         (await win.webContents.capturePage()).toPNG(),
       );
     } catch (error) {
-      throw new Error(`Screenshot ${name}: ${error.message}`);
+      // The Windows compositor can lose its surface just after video playback.
+      const client=win.webContents.debugger;
+      if (!error.message.includes("UnknownVizError") || !client.isAttached())
+        throw new Error(`Screenshot ${name}: ${error.message}`);
+      if (win.isMinimized()) win.restore();
+      win.webContents.invalidate();
+      await sleep(350);
+      const {data}=await client.sendCommand("Page.captureScreenshot",{format:"png",fromSurface:false});
+      const png=Buffer.from(data,"base64");
+      assert.ok(png.length>1024 && png.toString("ascii",1,4)==="PNG",name);
+      fs.writeFileSync(path.join(output,name),png);
     }
   }
   await until(
@@ -94,6 +104,7 @@ async function run({ win, engine, store, safeStorage, updates }) {
     true,
   );
   await screenshot("11-tool-home.png");
+  if (process.argv.includes("--guide-only")) return require("./guide-smoke.cjs")({execute,until,win,screenshot,sleep,engine,store});
   await execute('if(document.getElementById("updateDialog").open)document.getElementById("updateDialog").close()');
   await execute('document.getElementById("homeSettings").click()');
   await until('document.getElementById("settingsDialog").open && document.getElementById("settingsDialog").contains(document.getElementById("ttsKey"))',"central API settings");

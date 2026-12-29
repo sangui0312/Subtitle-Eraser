@@ -360,6 +360,10 @@
       if (!fields.length) continue;
       const details = document.createElement("details");
       details.open = group === "输出";
+      if (details.open && document.body.classList.contains("guided")) {
+        details.dataset.guideClosed = "true";
+        details.open = false;
+      }
       const summary = document.createElement("summary");
       summary.textContent = group;
       details.append(summary);

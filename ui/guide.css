@@ -1,0 +1,188 @@
+/* Tutorial library and the optional inline assistant */
+#studioNav #guideOpen{color:var(--accent);background:var(--accent-soft);white-space:nowrap}
+#guideOpen svg{fill:none;stroke:currentColor;stroke-width:1.7}
+#studioNav button{white-space:nowrap}
+@media(max-width:1260px){
+ #studioNav{padding-inline:12px;gap:2px}
+ #studioNav button{padding-inline:8px;font-size:12px}
+ #studioNav .studio-brand{font-size:14px;margin-right:5px}
+}
+@media(max-width:1100px){
+ #studioNav button{padding-inline:6px}
+ #studioNav #studioSettings svg,#studioNav #guideOpen svg{display:none}
+}
+#welcomeGuide,#liveGuide{display:flex;align-items:center;gap:12px;border:1px solid var(--line);background:var(--card);padding:16px 20px;border-radius:14px;margin:0 0 16px}
+#welcomeGuide{background:linear-gradient(105deg,var(--accent-soft),var(--card) 68%);border-color:color-mix(in srgb,var(--accent) 30%,var(--line))}
+#welcomeGuide>div{flex:1}
+#welcomeGuide h2{font-size:17px;margin:0 0 5px}
+#welcomeGuide p,#welcomeGuide label{color:var(--muted);font-size:12px;margin:0}
+#welcomeGuide label,#guideControls label{display:flex;align-items:center;gap:5px;cursor:pointer}
+#welcomeGuide input,#guideControls input{width:15px;height:15px;margin:0;accent-color:var(--accent)}
+#toolHome .tool-grid{grid-template-columns:repeat(5,minmax(0,1fr))}
+#toolHome .tool-card{padding:17px;min-width:0}
+@media(max-height:800px){
+ #toolHome{padding:18px 26px}
+ #toolHome .tool-header{margin-bottom:12px}
+ #toolHome .tool-card{min-height:145px;gap:5px;padding:13px}
+ #welcomeGuide{padding:12px 16px}
+}
+#guideHub,#guidePlayer{color:var(--text);background:var(--card);border:1px solid var(--line);margin:auto}
+#guideHub{width:min(940px,94vw);max-width:none;max-height:92vh;overflow:auto;padding:23px 26px;border-radius:20px}
+#guideHub header,#guideHub footer{display:flex;align-items:center;justify-content:space-between;gap:10px}
+#guideHub h2{font-size:23px;margin:4px 0 0}
+#guideHub small,#guideFinish small{color:var(--muted);font-size:12px}
+#guideTypes,#guideChoices{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+#guideTypes{margin-top:18px}
+#guideTypes button,#guideChoices button,#resumeGuide{border-radius:11px;background:var(--soft);border:1px solid var(--line);color:var(--text);text-align:left;font-size:14px;font-weight:600;padding:13px 15px;line-height:1.45}
+#guideTypes button small{margin-left:9px;font-weight:400}
+#guideTypes button[aria-pressed=true],#guideChoices button:hover,#guideChoices button:focus-visible,#resumeGuide{color:var(--accent);background:var(--accent-soft);border-color:var(--accent)}
+#guideKindHint{font-size:13px;color:var(--muted);margin:13px 0}
+#resumeGuide{display:block;width:100%;margin-bottom:10px}
+#guideChoices button{background:var(--card);padding:12px 13px}
+#guideChoices small{display:block;margin-top:5px;font-weight:400}
+#guideChoices em{float:right;color:var(--accent);font-size:12px;font-style:normal}
+#guideChoices .mastered em{color:var(--success)}
+#guideRouteBar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;background:var(--soft);border:1px solid var(--line);border-radius:11px;padding:12px;margin-bottom:10px}
+#guideRouteBar>div{flex:1;min-width:150px;display:flex;flex-direction:column;gap:7px}
+#guideRouteCount{font-size:13px}
+#guideRouteProgress{width:100%;height:7px;accent-color:var(--accent)}
+#guideAutoNextLabel{font-size:13px;white-space:nowrap;display:flex;align-items:center;gap:5px}
+#guideAutoNextLabel[hidden]{display:none}
+#guideAutoNext{accent-color:var(--accent)}
+#guideChoices .guide-stage-heading{grid-column:1/-1;display:flex;justify-content:space-between;align-items:center;margin:5px 0 0;padding:9px 0 3px;font-size:14px;color:var(--accent);border-top:1px solid var(--line)}
+#guideChoices .guide-stage-heading small{margin:0;color:var(--muted)}
+#guideChoices .guide-course-title{display:block;line-height:1.45}
+#guideHub footer{border-top:1px solid var(--line);padding-top:12px;margin-top:16px}
+#guideHub footer button,#liveGuide button{background:none;color:var(--accent);border:none;padding:6px;font-size:13px}
+#guideHub footer button:first-child{margin-right:auto}
+#guideHub footer #guideReset,#liveGuide #liveStop{color:var(--muted)}
+#guideAnswers details{padding:12px;border-bottom:1px solid var(--line);font-size:14px;line-height:1.7}
+#guideAnswers p{margin:7px 0;color:var(--muted)}
+#liveGuide{height:46px;margin:0;border:0;border-bottom:1px solid var(--line);border-radius:0;padding:0 20px;background:var(--accent-soft)}
+#liveGuide b{color:var(--accent);font-size:13px}
+#liveText{flex:1;font-size:13px}
+#liveGuide #liveLocate{color:white;border-radius:7px;padding:6px 13px;background:var(--brand)}
+body.guided{--guideNav:64px}
+body.guided .enhance-view,body.guided .app-shell{height:calc(100vh - var(--guideNav) - 46px)}
+body.guided #voiceModes:not([hidden]) ~ :is(#ttsView,#dubbingView){height:calc(100vh - var(--guideNav) - 94px)}
+@media(max-height:810px){body.guided{--guideNav:56px}}
+body.guided #advancedOptions:not([open]),body.guided #enhanceFields details:not([open]){opacity:.85}
+body.guided #enhanceFields details:not([open]) summary{font-size:12px}
+body.guided .guideAdvanced>*:not(summary){margin-top:9px}
+.guideAdvanced summary{padding:9px 0;cursor:pointer;color:var(--muted);font-weight:600}
+.guideTarget{outline:3px solid var(--accent)!important;outline-offset:3px;animation:guideGlow 1.6s infinite}
+@keyframes guideGlow{50%{box-shadow:0 0 0 8px #9273ff42}}
+/* Demonstration surface: no event handlers or application state in this layer. */
+#guidePlayer{inset:0;width:100vw;height:100vh;max-width:none;max-height:none;padding:0;border:0;border-radius:0;overflow:hidden;--deck:68px}
+#guideStage,#guideShield{position:absolute;inset:0 0 var(--deck);overflow:hidden;isolation:isolate}
+#guideShield{touch-action:none;user-select:none}
+#guideStage{background:var(--page)}
+.guideScene{position:absolute;inset:0;overflow:hidden;line-height:1.45;font-size:14px}
+.guideScene #studioNav{height:56px}
+.guideScene .enhance-view,.guideScene .app-shell{height:calc(100% - 56px);padding:12px 16px;min-width:0}
+.guideScene #voiceModes:not([hidden]) ~ :is(#ttsView,#dubbingView){height:calc(100% - 104px)}
+.guideScene #toolHome{padding-top:20px;max-height:100%;overflow:auto}
+.guideScene .mockModal{position:absolute;inset:0;margin:auto;max-height:92%;overflow:auto;z-index:10;box-shadow:0 0 0 150vmax #0d132650}
+.guideScene #sampleFilm{position:absolute;inset:0;margin:auto;overflow:hidden;max-height:100%;max-width:100%;aspect-ratio:16/9;line-height:0}
+.guideScene .enhance-player{position:relative}
+.guideScene .checker{background:repeating-conic-gradient(#babfc6 0 25%,white 25% 50%) 0 0/26px 26px}
+.guideScene #dubCues{min-height:90px}
+.guideScene #taskList,.guideScene #productList,.guideScene #dubTasks,.guideScene #enhanceList,.guideScene #ttsCues{padding:16px 6px;font-size:13px}
+.guideScene #guideOpen{pointer-events:none}
+.guideScene .dub-preview-stage{height:clamp(110px,20vh,210px)}
+.guideScene #productPlayer{min-height:130px}
+#guideControls{position:absolute;bottom:0;left:0;width:100%;height:var(--deck);padding:10px 18px 6px;display:flex;align-items:center;gap:9px;background:var(--card);z-index:5}
+#guideControls button,#guideControls select,#guideControls label{font:inherit;white-space:nowrap;font-size:13px;padding:9px 11px;background:var(--soft);color:var(--text);border:1px solid var(--line);border-radius:8px}
+#guideControls label{border:none;background:none;padding-inline:3px}
+#guideControls button:hover{border-color:var(--accent);color:var(--accent)}
+#guideControls #guideMenu{margin-right:auto}
+#guideControls #guideTry{margin-left:auto;color:var(--accent)}
+#guideControls #guidePause{background:var(--brand);color:white;min-width:74px}
+#guideControls button:disabled{opacity:.45}
+#guideTime{position:absolute;inset:0 0 auto;height:4px;width:100%;accent-color:var(--brand);border:none}
+#guideTime::-webkit-progress-bar{background:var(--line)}
+#guideTime::-webkit-progress-value{background:var(--brand)}
+#guideSpot,#guidePulse,#guideBox,#guideGoal,#guideNote,#guideCursor{position:absolute;pointer-events:none}
+#guideSpot{border:3px solid #af9dff;border-radius:12px;box-shadow:0 0 0 150vmax #080e20a8,0 0 20px #987aff80}
+#guidePlayer.motion #guideSpot{animation:guideFocus 1.6s infinite}
+@keyframes guideFocus{50%{border-color:#fff;box-shadow:0 0 0 150vmax #080e2099,0 0 0 7px #ae9aff65}}
+#guideCursor{width:35px;height:41px;overflow:visible;filter:drop-shadow(1px 3px 3px #11163888);z-index:3;transform-origin:top left}
+#guidePulse{width:44px;height:44px;transform:translate(-50%,-50%);border-radius:50%;border:3px solid white;background:#9274ff65;box-shadow:0 0 0 5px #8d74ff80}
+#guideBox,#guideGoal{border:2px solid #41ffda;background:#40fbd42b;border-radius:4px}
+#guideGoal{border:2px dashed white;background:#5445b033;box-shadow:0 0 0 1px #3c29ad}
+#guideNote{width:307px;border-radius:15px;padding:17px 19px;background:var(--card);color:var(--text);z-index:2;border:1px solid var(--line);box-shadow:0 8px 36px #09112b40;font-size:14px;line-height:1.6}
+#guideNote:after{content:"";position:absolute;top:var(--arrowY);left:var(--arrowX);width:14px;height:14px;transform:rotate(45deg);background:var(--card)}
+#guideNote small{display:block;color:var(--accent);font-size:12px;font-weight:600}
+#guideNote strong{display:block;font-size:18px;margin:6px 0 4px}
+#guideNote p{margin:0}
+#guideFeedback{display:block;margin-top:9px;font-size:13px;font-weight:600;color:var(--accent)}
+#guideFeedback[data-kind=ok]{color:var(--success)}
+#guideFeedback[data-kind=bad]{color:var(--danger)}
+#guideFinish{position:absolute;width:445px;top:50%;left:50%;transform:translate(-50%,-50%);text-align:center;border:1px solid var(--line);border-radius:18px;padding:30px;background:var(--card);box-shadow:0 0 0 150vmax #080e2099;z-index:4}
+#guideFinish h2{font-size:22px;margin:12px 0}
+#guideFinish p{margin:12px 0 22px;line-height:1.6;color:var(--muted)}
+#guideFinish button{padding:9px 13px}
+#guideFinish{width:min(510px,90vw);max-height:calc(100vh - 100px);overflow:auto}
+#guideCourseStatus{color:var(--accent);font-size:14px;line-height:1.5;margin:0 0 13px;min-height:20px}
+.guide-finish-next,.guide-finish-actions{display:flex;justify-content:center;flex-wrap:wrap;gap:8px}
+.guide-finish-actions{margin-top:12px}
+@media(prefers-reduced-motion:reduce){.guideTarget{animation:none}}
+
+
+.guideScene #sampleFilm>svg{display:block;width:100%;height:100%;max-width:none;max-height:none;fill:initial;stroke:none}
+#guideCursor[hidden]{display:none}
+#guideControls #guideSpeed{width:82px;flex:none}
+#guideControls button,#guideControls label{flex:none}
+#guideTypes small{display:block;margin-top:4px}
+#liveText{line-height:1.45;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+body.guided .preset-cards button{min-width:0;white-space:normal;line-height:1.35}
+@media(max-width:1120px){#guideControls{gap:6px;padding-inline:10px}#guideControls button{padding-inline:8px}}
+
+/* Searchable reference and inspection mode */
+#guideDetailed{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:15px 0 10px}
+#guideDetailed button{font-size:15px;font-weight:650;padding:14px;background:var(--accent-soft);color:var(--accent);border:1px solid var(--line);border-radius:11px;text-align:left}
+#guideDetailed button:hover{border-color:var(--accent)}
+#guideDetailed small{margin-left:12px;font-weight:400}
+#guideTypes{margin-top:10px}
+#helpLibrary{width:min(1020px,96vw);height:min(736px,94vh);max-height:none;max-width:none;margin:auto;padding:0;border:1px solid var(--line);border-radius:19px;overflow:hidden;background:var(--card);color:var(--text)}
+#helpLibrary[open]{display:grid;grid-template-rows:auto minmax(0,1fr) auto}
+#helpLibrary::backdrop{background:rgba(7,12,29,.53);backdrop-filter:blur(3px)}
+#helpLibrary header,#helpLibrary footer{display:flex;align-items:center;gap:10px;padding:14px 22px}
+#helpLibrary header{border-bottom:1px solid var(--line)}
+#helpLibrary footer{border-top:1px solid var(--line)}
+#helpLibrary header h2{font-size:21px;margin:0 auto 0 0}
+#helpLibrary .button{padding:9px 15px;font-size:14px;white-space:nowrap}
+#helpLibrary .helpColumns{display:grid;grid-template-columns:305px minmax(0,1fr);min-height:0}
+#helpLibrary aside{display:flex;flex-direction:column;gap:10px;background:var(--page);border-right:1px solid var(--line);padding:18px 15px 0;min-height:0}
+#helpSearch,#helpGroup,#helpSpeed{border:1px solid var(--line);background:var(--card);color:var(--text);border-radius:9px;font-size:14px;padding:9px 11px;min-height:40px}
+#helpCount{font-size:12px;color:var(--muted);margin:2px 6px}
+#helpList{overflow:auto;display:flex;flex-direction:column;gap:4px;padding:0 6px 16px 0}
+#helpList button{border:1px solid transparent;text-align:left;border-radius:10px;padding:11px 12px;font-size:14px;line-height:1.5;font-weight:550;color:var(--text);background:transparent}
+#helpList button:hover{background:var(--card)}
+#helpList button[aria-current=true]{background:var(--accent-soft);color:var(--accent);border-color:var(--accent)}
+#helpArticle{overflow:auto;padding:24px 30px;min-height:0;line-height:1.8;font-size:15px}
+#helpArticle h2{font-size:22px;line-height:1.5;margin:6px 0 15px}
+#helpSection{font-size:13px;color:var(--accent);font-weight:600}
+#helpArticle p{margin:4px 0 0}
+#helpDescription{font-weight:500}
+#helpArticle section{margin:15px 0;padding-left:15px;border-left:3px solid var(--line)}
+#helpArticle section:first-of-type{border-color:var(--accent)}
+#helpArticle section p{color:var(--muted);font-size:14px}
+#helpWatch,.dialogHelp,#pickExit{font-weight:600;border:0;border-radius:8px;padding:8px 13px;color:var(--accent);background:var(--accent-soft)}
+.dialogHelp{margin-left:12px;font-size:12px;padding:5px 9px}
+#helpSpeed{width:90px}
+#helpLibrary footer label{display:flex;gap:6px;white-space:nowrap;font-size:13px;align-items:center}
+#helpAuto{width:16px;height:16px;accent-color:var(--accent)}
+#helpProgress{flex:1;min-width:70px;accent-color:var(--brand);height:8px}
+#helpDiagram{position:relative;display:flex;gap:10px;flex-wrap:wrap;align-items:center;padding:19px 20px 26px;background:var(--page);border-radius:12px;margin:0 0 16px;border:1px solid var(--line)}
+#helpDiagram span{background:var(--card);color:var(--text);font-size:14px;line-height:1.5;font-weight:550;padding:7px 14px;border:1px solid var(--line);border-radius:8px}
+#helpDiagram .indicated{border-color:var(--accent);color:var(--accent);background:var(--accent-soft);box-shadow:0 0 0 3px #9382fb30}
+#helpPointer{position:absolute;width:25px;height:29px;top:0;left:0;pointer-events:none;transition:transform .55s cubic-bezier(.3,0,.2,1);filter:drop-shadow(0 2px 2px #29205544)}
+#helpOverlay:popover-open{position:fixed;inset:0;margin:0;width:100vw;height:100vh;padding:0;max-width:none;max-height:none;border:none;background:transparent;overflow:hidden;cursor:help;touch-action:none}
+#helpRing{position:absolute;border-radius:9px;border:3px solid #9781ff;box-shadow:0 0 0 4px #997eff38;pointer-events:none}
+#pickBar{position:absolute;left:50%;transform:translateX(-50%);bottom:14px;display:flex;gap:16px;align-items:center;padding:11px 14px 11px 20px;border-radius:14px;box-shadow:0 6px 35px #14143538;border:1px solid var(--accent);background:var(--card);color:var(--text);font-size:14px;white-space:nowrap;cursor:default}
+#pickBar b{color:var(--accent)}
+#pickBar.atTop{top:14px;bottom:auto}
+@media(max-height:760px){#helpArticle{padding:15px 24px}#helpLibrary header,#helpLibrary footer{padding:10px 16px}#guideHub{padding:16px 20px}#guideChoices button{padding:9px 11px}#guideDetailed button{padding:11px}}
+@media(prefers-reduced-motion:reduce){#helpPointer{transition:none}}
+

@@ -18,6 +18,23 @@
   const stageNames=["导入识别","翻译字幕","审查译文","生成配音","导出文件"];
   const foot=$("stageGo");
   $("dubSteps").parentElement.prepend($("dubSteps"));
+  function updateNextButton(){
+    const index=selectedStage;
+    const cues=project?.cues||[];
+    let reason="";
+    if(document.body.classList.contains("guided")){
+      if(!project)reason="请先添加视频";
+      else if(!cues.length)reason=custom()?"请先添加文案":"请先识别或导入字幕";
+      else if(cues.some(c=>c.ocrUncertain))reason="请先核对存疑原文";
+      else if(index>0&&($("dubLocale").value!==project.locale||!cues.every(translatedCue)))reason=direct()?"请先确认配音文案":"请先完成字幕翻译";
+      else if(index===3&&!cues.every(hasAudio))reason="请先生成配音";
+    }
+    foot.hidden=index===4;
+    foot.disabled=busy||!!reason;
+    foot.title=reason||"切换到下一阶段的设置，不会自动执行操作";
+    foot.textContent=reason||(index===4?"返回":"下一步 · "+stageNames[direct()&&index===0?3:index+1]+" →");
+  }
+  window.addEventListener("guide-mode",updateNextButton);
   function showStage(index){
     if(index!==0&&ocrDrawing)cancelOcrDrawing(true);
     if(!stages().includes(index))index=3;
@@ -27,9 +44,7 @@
       stageTabs[position].setAttribute("aria-selected",String(index===position));
     });
     $("dubGenerate").hidden=index!==3;
-    foot.hidden=index===4;
-    foot.title="切换到下一阶段的设置，不会自动执行操作";
-    foot.textContent=index===4?"返回":"下一步 · "+stageNames[direct()&&index===0?3:index+1]+" →";
+    updateNextButton();
     sections[index].parentElement.scrollTop=0;
   }
   $("dubSteps").setAttribute("role","tablist");
@@ -276,6 +291,7 @@
     $("dubMusicVolume").disabled=!project?.renderSettings?.music;
     $("dubPreview").disabled=!translated||!audioReady||cues.some(isOver);
     for(const button of view.querySelectorAll("[data-dub-export]"))button.disabled=!translated||(button.dataset.dubExport!=="srt"&&!audioReady);
+    updateNextButton();
     updateOverview();
   }
   const available=cue=>timeSlots.get(cue.id);
@@ -590,7 +606,7 @@
       stamp.textContent=cue.start.toFixed(2)+" – "+cue.end.toFixed(2)+" 秒";range.append(stamp);
       seek.onclick=()=>selectRow(row);
       badge.textContent=kind==="error"?"生成失败":cue.ocrUncertain?"原文待核对":cue.translationStale?"待重译":outdated?"待重新配音":isOver(cue)?"时长超出":needsReview(cue)?"待复核":ready?"已生成":"待生成";badge.dataset.label=badge.textContent;range.append(badge);
-      const save=document.createElement("button");save.className="button subtle";save.textContent="保存修改";hint(save,"保存本句输入的字幕和时间；修改文字后配音需重新生成");
+      const save=document.createElement("button");save.className="button subtle";save.textContent="保存修改";save.dataset.guideAction="save";hint(save,"保存本句输入的字幕和时间；修改文字后配音需重新生成");
       save.onclick=()=>run("保存字幕…",async()=>project,"修改已保存");
       function bindDraft(input,field){
         const key=cue.id+":"+field;
@@ -648,12 +664,12 @@
       }
       if(cue.generationError){const error=document.createElement("p");error.className="dub-cue-error";error.textContent=cue.generationError;row.append(error);}
       if(over){
-        const fit=document.createElement("button");fit.className="button subtle";fit.textContent="适配当前句";
+        const fit=document.createElement("button");fit.className="button subtle";fit.textContent="适配当前句";fit.dataset.guideAction="fit";
         fit.onclick=()=>run("正在适配时长…",()=>api.fit(cue.id),"时长适配检查完成，请查看本句结果",true);hint(fit,"优先进行本地变速，超出 1.2 倍时提供需人工确认的同义建议");actions.append(fit);
       }
       if(over&&cue.fitSuggestion){
         const suggestion=document.createElement("p");suggestion.textContent="同义精简建议："+cue.fitSuggestion;
-        const apply=document.createElement("button");apply.className="button subtle";apply.textContent="采用建议并重新配音";
+        const apply=document.createElement("button");apply.className="button subtle";apply.textContent="采用建议并重新配音";apply.dataset.guideAction="apply";
         hint(apply,"确认建议保留原意后应用译文并重新生成本句");
         apply.onclick=()=>{if(confirm("请确认建议完整保留原文意思，采用后重新生成配音？"))run("正在应用并重新配音…",async()=>{await api.applyFit(cue.id);return api.synth(settings(cue.id));});};
         row.append(suggestion,apply);
@@ -687,20 +703,20 @@
       }
       if(!direct())texts.after(reviewActions,review);
       if(custom()){
-        const remove=document.createElement("button");remove.className="button subtle";remove.textContent="删除本句";remove.title="删除这句文案和配音";
+        const remove=document.createElement("button");remove.className="button subtle";remove.textContent="删除本句";remove.dataset.guideAction="remove";remove.title="删除这句文案和配音";
         remove.onclick=()=>{if(confirm("删除这句文案和对应配音？"))run("删除文案…",()=>api.script({remove:cue.id}),"已删除本句");};
         actions.append(remove);
       }
       if(cue.ocrSource){
         const sourceActions=document.createElement("div");sourceActions.className="dub-ocr-cue";
         if(cue.ocrUncertain){
-          const confirmText=document.createElement("button");confirmText.className="button subtle";confirmText.textContent="确认原文";
+          const confirmText=document.createElement("button");confirmText.className="button subtle";confirmText.textContent="确认原文";confirmText.dataset.guideAction="confirm";
           hint(confirmText,"核对画面字幕，填写清楚原文字句后确认");
           confirmText.onclick=()=>run("确认识别原文…",()=>api.confirmOcr(cue.id),"本句原文已确认");
           const warning=document.createElement("span");warning.className="dub-ocr-warning";warning.textContent=cue.text?"识别存疑，请对照视频核对原文。":"字幕无法辨清，请填写原文或移除本句。";
           sourceActions.append(confirmText,warning);
         }
-        const remove=document.createElement("button");remove.className="button subtle";remove.textContent="移除本句";
+        const remove=document.createElement("button");remove.className="button subtle";remove.textContent="移除本句";remove.dataset.guideAction="remove";
         hint(remove,"移除误识别的画面字幕及本句相关配音");
         remove.onclick=()=>{if(confirm("移除第 "+(index+1)+" 句画面字幕？"))run("正在移除字幕…",()=>api.removeOcr(cue.id),"已移除本句字幕");};
         sourceActions.append(remove);texts.after(sourceActions);
