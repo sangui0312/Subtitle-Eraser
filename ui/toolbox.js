@@ -605,16 +605,34 @@
     $("enhanceVideo").src = src;
     $("enhanceVideo").load();
   }
-  async function open(next, id) {
+  let navigation=0;
+  const modes=$("voiceModes");
+  const hints={srt:"导入 SRT 或输入文案，生成音频",original:"导入 MP4，识别原声或画面字幕，无需翻译",custom:"导入 MP4，添加文案并设置起止时间"};
+  for(const button of modes.querySelectorAll("button")){
+    button.onclick=()=>open("tts",null,button.dataset.voiceMode);
+  }
+  async function open(next, id, variant="srt", files) {
+    const request=++navigation;
+    const videoVoice=next==="tts"&&["original","custom"].includes(variant);
+    const videoPage=next==="dubbing"||videoVoice;
+    if(videoPage){
+      const ok=await window.videoVoice.open(videoVoice?variant:"translate",id,files);
+      if(request!==navigation||!ok)return;
+    }
+    modes.hidden=next!=="tts";
+    for(const button of modes.querySelectorAll("button"))button.setAttribute("aria-pressed",String(button.dataset.voiceMode===variant));
+    $("voiceModeHint").textContent=hints[variant]||"";
+    $("dubbingView").querySelector("h1").textContent=videoVoice?"字幕配音":"视频翻译配音";
     mode = next;
     $("toolHome").hidden = next !== "home";
     $("subtitleView").hidden = next !== "subtitle";
     $("enhanceView").hidden = next !== "enhance";
-    $("ttsView").hidden = next !== "tts";
-    $("dubbingView").hidden = next !== "dubbing";
+    $("ttsView").hidden = next !== "tts" || videoVoice;
+    $("dubbingView").hidden = !videoPage;
+    window.dispatchEvent(new Event("studio-page"));
     $("productView").hidden = next !== "product";
-    if(next !== "dubbing") { $("dubVideo").pause(); $("dubAudio").pause(); $("dubCueAudio")?.pause(); }
-    if (next !== "tts") { $("ttsAudio").pause(); $("ttsSampleAudio").pause(); }
+    if(!videoPage) { $("dubVideo").pause(); $("dubAudio").pause(); $("dubCueAudio")?.pause(); }
+    if (next !== "tts" || videoVoice) { $("ttsAudio").pause(); $("ttsSampleAudio").pause(); }
     if (next !== "subtitle") $("video").pause();
     if (next !== "enhance") $("enhanceVideo").pause();
     if (next === "subtitle" && id) window.dispatchEvent(new CustomEvent("subtitle-select-task", { detail: id }));

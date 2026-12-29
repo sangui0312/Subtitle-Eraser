@@ -125,6 +125,7 @@ let activity,events;
 const logContext={
   kind:id=>engine?.tasks.find(t=>t.id===(Array.isArray(id)?id[0]:id))?.kind,
   product:id=>productVideo?.name(id),
+  dubMode:()=>dubbing?.mode(),
   dub:()=>dubbing?.name()
 };
 function handle(name, action) {

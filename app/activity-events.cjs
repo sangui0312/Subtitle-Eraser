@@ -4,7 +4,7 @@ const tools={tts:"字幕配音",dub:"视频翻译配音",product:"商品视频�
 const stages={canceled:"云端已取消",draft:"待开始",queued:"已排队",uploading:"上传中",submitting:"提交中",processing:"云端处理中",download_pending:"等待下载",downloading:"下载中",completed:"处理完成",submission_unknown:"提交状态未知",error:"提交失败",cloud_failed:"云端处理失败",query_error:"查询失败",download_error:"下载失败"};
 const actions={
   tts:{generate:"生成配音",export:"导出 WAV",import:"导入字幕",drop:"拖入字幕",sample:"试听音色",check:"测试连接","test-save":"测试连接"},
-  dub:{pick:"导入视频",drop:"拖入视频","drop-many":"批量导入",subtitles:"导入字幕",recognize:"识别原声",ocr:"识别画面字幕",translate:"翻译",review:"审查译文",correct:"重新翻译","back-translate":"回译",synth:"生成配音",fit:"适配时长","mix-preview":"合成预览",export:"导出",batch:"批量处理"},
+  dub:{pick:"导入视频",drop:"拖入视频","drop-many":"批量导入",subtitles:"导入字幕",recognize:"识别原声",ocr:"识别画面字幕",translate:"翻译",review:"审查译文",correct:"重新翻译","back-translate":"回译",synth:"生成配音",fit:"适配时长","mix-preview":"合成预览",export:"导出",mode:"切换配音模式或语言",script:"编辑配音文案"},
   product:{pick:"导入视频",drop:"拖入视频",preview:"首帧预览",export:"导出视频",folder:"选择输出目录",restore:"恢复任务",remove:"移除任务"},
   updates:{check:"检查更新",download:"下载更新",install:"安装更新"}
 };
@@ -38,17 +38,19 @@ function activityEvents(log){
   }
   async function run(name,args,fn,context){
     const [group,op]=name.split(":"),title=actions[group]?.[op],input=args[0];
+    const direct=group==="dub"&&["original","custom"].includes(op==="mode"?input?.mode:context.dubMode?.());
+    const tool=direct?tools.tts:tools[group];
     if(!title){
       try{return await fn(...args);}
       catch(e){
         if(!name.startsWith("logs:")){
           const kind=group==="files"?args.at(-1):group==="tasks"?context.kind(input):null;
-          log.write(tools[group]||(kind==="enhance"?"画质增强":kind==="subtitle"?"字幕擦除":"软件运行"),"error","操作失败 · "+name,diagnostic(e));
+          log.write(tool||(kind==="enhance"?"画质增强":kind==="subtitle"?"字幕擦除":"软件运行"),"error","操作失败 · "+name,diagnostic(e));
         }
         throw e;
       }
     }
-    const tool=tools[group],start=Date.now();
+    const start=Date.now();
     const info=observe(()=>{
       if(group==="product"&&["preview","export"].includes(op))
         return [context.product(input.id),params(input,input.mode==="cutout"?["mode","batch"]:["mode","from","to","tolerance","batch"]),region(input.box)].filter(Boolean).join(" · ");
@@ -63,11 +65,10 @@ function activityEvents(log){
       const result=await fn(...args);
       observe(()=>{
         if(op==="restore"&&!result?.added?.length&&!result?.rejected?.length)return;
-        const errors=result?.batchResult?.errors||result?.rejected||[];
+        const errors=result?.rejected||[];
         for(const err of errors)log.write(tool,"error",title+"失败",[err.name,diagnostic(err.message)].join(" · "));
         const canceled=result===null||result===false;
-        const summary=result?.batchResult?"成功 "+result.batchResult.succeeded+" · 失败 "+result.batchResult.failed:
-          Array.isArray(result?.added)?"添加 "+result.added.length+" · 跳过重复 "+(result.duplicates||0):"";
+        const summary=Array.isArray(result?.added)?"添加 "+result.added.length+" · 跳过重复 "+(result.duplicates||0):"";
         log.write(tool,errors.length?"warn":canceled||group==="updates"?"info":"success",
           title+(canceled?"已取消":errors.length?"有失败项":group==="updates"?"已请求":"完成"),
           [info,summary,elapsed()].filter(Boolean).join(" · "));

@@ -30,12 +30,13 @@ test("bounded logs expire and clear only owned files",async t=>{
   assert.ok(log.files().reduce((s,n)=>s+fs.statSync(path.join(log.dir,n)).size,0)<=4096);
   assert.ok((await log.query({keyword:"启动 199"})).count);
 });
-test("five tools log only selected metadata and report partial failures",async t=>{
+test("five tools log only selected metadata and report failures",async t=>{
   const log=setup(t),events=activityEvents(log),context={product:()=>"样片.mp4",dub:()=>"翻译.mp4"};
   const tasks=["subtitle","enhance"].map(kind=>({kind,id:kind,name:kind,state:"uploading",options:{version:"fast",rects:[{}]}}));
   events.tasks(tasks);events.tasks(tasks);
   await events.run("tts:generate",[{model:"modelA",voice:"Kore",text:"private-text",key:"sensitive"}],async()=>({bytes:"secret-audio"}),context);
-  await events.run("dub:batch",[{operation:"review"}],async()=>({batchResult:{failed:1,succeeded:2,errors:[{name:"翻译.mp4",message:"HTTP 429 private-error"}]}}),context);
+  await events.run("dub:script",[{text:"private-script"}],async()=>({}),context);
+  await assert.rejects(events.run("dub:review",[],async()=>{throw Error("HTTP 429 private-error");},context));
   await assert.rejects(events.run("product:preview",[{id:"sample",box:[0,0,1,1]}],async()=>{throw Error("OpenCV private-error");},context));
   const {rows}=await log.query();
   assert.equal(new Set(rows.map(r=>r.tool)).size,5);

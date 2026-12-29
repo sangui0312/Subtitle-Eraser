@@ -103,8 +103,7 @@
   font-weight: 600;
 }
 #settingsDialog .help-text[data-kind="success"] { color:var(--success); }
-.dub-batch .button { width:100%; }
-.dub-batch .button[hidden], [data-dub-filter][hidden] { display:none; }
+[data-dub-filter][hidden] { display:none; }
 .dub-texts textarea.dub-stale { border-color:#d99b38; }
 .dub-texts .dub-stale-notice { color:#c88b30; font-weight:600; }
 .dub-feedback p { max-height:95px; overflow:auto; }
@@ -1706,8 +1705,20 @@ dialog::backdrop {
   overflow-y: auto;
 }
 #updateDialog #updateNotes {
-  max-height: 260px;
+  max-height: min(36vh, 300px);
+  padding: 14px 16px;
+  margin: 12px 0;
+  font-size: 13px;
+  line-height: 1.65;
+  white-space: normal;
+  color: inherit;
+  scrollbar-gutter: stable;
 }
+#updateNotes h3 { font-size: 14px; font-weight: 700; margin: 14px 0 6px; }
+#updateNotes ul { padding-left: 1.4em; margin: 0; }
+#updateNotes li::marker { color: var(--accent); }
+#updateNotes li + li, #updateNotes p { margin: 6px 0 0; }
+#updateNotes > :first-child { margin-top: 0; }
 .loading-overlay {
   position: absolute;
   inset: 0;
@@ -1763,9 +1774,6 @@ dialog::backdrop {
 .dub-task .task-name { max-width:100%; }
 .dub-task .remove-task { top:2px; right:2px; }
 .dub-task .dub-task-error { font-size:10px; color:var(--danger); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; display:block; }
-.dub-task input,.dub-check input { width:auto; flex-shrink:0; }
-.dub-check { display:flex; align-items:center; gap:6px; font-size:11px; margin:6px 0; color:var(--muted); }
-.dub-batch { display:grid; gap:6px; padding:8px; border:1px solid var(--line); border-radius:8px; }
 .dub-sidebar label,.dub-texts label { display:grid; gap:5px; }
 .dub-speech-language-status { margin:0; font-size:11px; line-height:1.5; overflow-wrap:anywhere; }
 .dub-speech-language-status[data-kind="warning"] { color:#c88b30; }

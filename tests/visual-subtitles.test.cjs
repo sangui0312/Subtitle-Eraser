@@ -130,7 +130,7 @@ test("silent MP4 uses cropped frames, preserves cues on failure, verifies origin
   const second=await handlers.get("dub:drop")(secondSource);
   await handlers.get("dub:ocr-settings")(settings);
   const previousRequests=ocrIds.length;
-  await handlers.get("dub:batch")({ids:[imported.id,second.id],operation:"ocr"});
+  await handlers.get("dub:ocr")();
   assert.deepEqual(ocrIds.slice(previousRequests),[0,2,4]);
   assert.equal(handlers.get("dub:state")().id,second.id);
   assert.equal(handlers.get("dub:state")().cues.length,3);

@@ -141,11 +141,11 @@
         </button>
         <button class="tool-card" data-open-tool="tts">
           <span class="tool-card-icon">♪</span><strong>字幕配音</strong>
-          <span>多语种自然朗读与试听</span>
+          <span>SRT 朗读、视频原文配音与自定义文案</span>
           <span class="tool-card-action">打开工具 →</span>
         </button>
         <button class="tool-card" data-open-tool="product"><span class="tool-card-icon"></span><strong>商品视频处理</strong><span>本地换色、主体抠像与透明视频</span><span class="tool-card-action">打开工具 →</span></button>
-        <button class="tool-card" data-open-tool="dubbing"><span class="tool-card-icon">♪</span><strong>视频翻译配音</strong><span>原声识别、字幕翻译与多语配音</span><span class="tool-card-action">打开工具 →</span></button>
+        <button class="tool-card" data-open-tool="dubbing"><span class="tool-card-icon">♪</span><strong>视频翻译配音</strong><span>字幕翻译、译文审查与多语配音</span><span class="tool-card-action">打开工具 →</span></button>
       </div>
       <div class="studio-overview">
         <section><h2>最近任务</h2><div id="studioRecent"></div></section>
@@ -230,28 +230,26 @@
         </aside>
       </div>
     </section>
+  <nav id="voiceModes" aria-label="字幕配音方式" hidden>
+    <button data-voice-mode="srt" title="导入 SRT 或输入文案，导出音频">字幕配音</button>
+    <button data-voice-mode="original" title="导入 MP4，按原声或画面字幕配音">视频配音</button>
+    <button data-voice-mode="custom" title="导入 MP4，自行编写文案和设置时间">自定义配音</button>
+    <span id="voiceModeHint"></span>
+  </nav>
   <section id="dubbingView" class="enhance-view" hidden>
       <header class="tool-header"><div><button class="text-button toolbox-back" title="返回工具箱首页">← 返回首页</button><h1>视频翻译配音</h1></div><div class="header-actions"><button id="dubTheme" class="button subtle" title="切换明暗主题">切换主题</button><button id="dubSettings" class="button subtle" title="配置字幕配音和视频翻译配音的 API Key">设置</button></div></header>
       <div class="dub-layout">
         <aside class="panel task-panel dub-task-panel">
-          <div class="panel-heading"><div><h2>视频任务 <span id="dubTaskCount" class="count">0</span></h2><p>添加视频，依次处理</p></div><span class="live-dot" title="任务记录保存在本机"></span></div>
+          <div class="panel-heading"><div><h2>视频任务 <span id="dubTaskCount" class="count">0</span></h2><p>选择视频，单独编辑</p></div><span class="live-dot" title="任务记录保存在本机"></span></div>
           <div class="import-actions"><button id="dubPick" class="button primary"><svg><use href="#i-plus"/></svg>添加视频</button></div>
           <div id="dubDrop" class="dub-drop">或将多个 MP4 拖入这里</div>
-          <div class="dub-actions"><label class="dub-check"><input id="dubSelectAll" type="checkbox"> 全选任务</label></div>
-          <div id="dubTasks" class="task-list dub-tasks" aria-label="视频翻译任务列表"></div>
+          <div id="dubTasks" class="task-list dub-tasks" aria-label="视频配音任务列表"></div>
           <div id="dubQueueSummary" class="queue-summary">任务记录自动保存</div>
-          <div class="dub-batch">
-            <label>批量操作<select id="dubBatchAction"><option value="recognize">识别原声</option><option value="ocr">识别画面字幕</option><option value="translate">翻译字幕</option><option value="review">审查译文</option><option value="synth">生成配音</option><option value="fit">适配超时字幕</option><option value="export:srt">导出 SRT</option><option value="export:wav">导出 WAV</option><option value="export:mp4">导出 MP4</option></select></label>
-            <button id="dubBatch" class="button batch-button" title="按顺序处理勾选的视频，翻译和配音使用当前所选参数"><svg><use href="#i-play"/></svg>执行批量操作</button>
-            <button id="dubPause" class="button subtle" title="让当前视频处理完，再暂停后续视频" hidden>处理完当前视频后暂停</button>
-            <button id="dubResume" class="button subtle" title="以暂停前的参数继续剩余视频" hidden>继续剩余视频</button>
-            <button id="dubRetryFailed" class="button subtle" title="使用上次任务的参数，只重新处理失败的视频" hidden>仅重试失败视频</button>
-          </div>
         </aside>
         <main class="panel dub-editor">
-          <div class="dub-editor-heading"><h2 id="dubSource">视频预览</h2><div class="view-switch" role="group" aria-label="切换预览"><button id="dubOriginal" class="active">原视频</button><button id="dubPreview">译声视频</button></div></div>
+          <div class="dub-editor-heading"><h2 id="dubSource">视频预览</h2><div class="view-switch" role="group" aria-label="切换预览"><button id="dubOriginal" class="active">原视频</button><button id="dubPreview">配音视频</button></div></div>
           <div class="dub-preview-stage"><video id="dubVideo" controls preload="metadata"></video><div id="dubOcrOverlay" class="dub-ocr-overlay" hidden><div id="dubOcrRectangle" class="dub-ocr-rectangle"></div></div><div id="dubVideoEmpty" class="dub-video-empty"><svg><use href="#i-video"/></svg><p>添加视频后开始预览</p></div></div>
-          <div class="dub-editor-heading cue-tools"><h2>字幕校对</h2><span id="dubSummary" class="help-text"></span>
+          <div class="dub-editor-heading cue-tools"><h2 id="dubCueTitle">字幕校对</h2><span id="dubSummary" class="help-text"></span>
             <button id="cuePrev" title="上一句（Alt + ↑）">上一句</button><button id="cueNext" title="下一句（Alt + ↓）">下一句</button>
             <button id="cueProblem" title="定位下一处异常或需要确认的字幕">下一处问题</button></div>
           <ol id="dubSteps" class="dub-steps" aria-label="制作进度">
@@ -276,7 +274,16 @@
           <div id="dubCues"></div>
         </main>
         <aside class="panel dub-sidebar dub-options">
+          <label id="directLanguage" hidden>配音语言<select id="directLocale"></select></label>
           <div class="stage-body">
+          <div id="dubScript" hidden>
+            <h2>添加配音文案</h2>
+            <textarea id="scriptText" rows="4" maxlength="3000" placeholder="输入要朗读的文案，无需字幕文件"></textarea>
+            <div class="dub-actions"><label>开始（秒）<input id="scriptStart" type="number" min="0" step="0.001"></label><label>结束（秒）<input id="scriptEnd" type="number" min="0" step="0.001"></label></div>
+            <button id="scriptNow" title="用当前视频播放位置设置开始时间" class="button subtle">从当前画面开始</button>
+            <button id="scriptAdd" title="按指定时间段添加一句配音文案" class="button primary">添加到时间轴</button>
+          </div>
+          <div id="dubRecognition">
           <h2>字幕来源</h2>
           <label>原视频语言（原声识别）<select id="dubSourceLanguage" title="默认自动识别；已知原视频语种时可指定语言，提高原声识别准确率"><option value="auto">自动识别</option></select></label>
           <p id="dubSpeechLanguageStatus" class="help-text dub-speech-language-status" role="status" aria-live="polite">识别原声后显示检测到的语种。</p>
@@ -286,6 +293,7 @@
             <div class="dub-actions"><button id="dubOcrRegion" class="button subtle" title="在原视频预览中拖动框选字幕区域">框选区域</button><button id="dubOcrReset" class="button subtle" title="将识别区域恢复为视频底部 35%">恢复底部</button></div>
             <label>识别精度<select id="dubOcrFps" title="字幕变化较快时使用精细识别，抽帧间隔更短"><option value="2">常规 · 每 0.5 秒</option><option value="4">精细 · 每 0.25 秒</option></select></label>
             <p id="dubOcrHint" class="help-text">默认识别画面底部 35%</p>
+          </div>
           </div>
           </div>
           <div class="stage-body" hidden>
@@ -312,20 +320,22 @@
           <label>朗读风格<textarea id="dubStyle" rows="2" maxlength="500" placeholder="自然、亲切的商品讲解"></textarea></label>
           <audio id="dubAudio" controls></audio>
           <button id="dubFit" class="button subtle">适配全部超时字幕</button>
-          <p class="help-text">优先本地变速，最高 1.2 倍。精简建议由你确认后采用。</p>
+          <p class="help-text" id="dubFitHint">优先本地变速，最高 1.2 倍。精简建议由你确认后采用。</p>
           </div>
           <div class="stage-body" hidden>
           <h2>导出文件</h2>
+          <label>MP4 原声处理<select id="dubOriginalVolume"><option value="0">静音原声</option><option value="20">降低原声至 20%</option><option value="100">保留原声 100%</option></select></label>
+          <p id="dubSoundHint" class="help-text">原声包含原视频中的人声和背景音乐。</p>
           <p id="stageNote" role="status"></p>
           <div class="dub-actions"><button class="button subtle" data-dub-export="srt">导出 SRT</button><button class="button subtle" data-dub-export="wav">导出 WAV</button><button class="button primary" data-dub-export="mp4">导出 MP4</button></div>
           <details><summary>MP4 字幕和伴奏</summary>
-            <label><input id="dubBurn" type="checkbox" title="把当前译文写进 MP4 画面"> 烧录译文字幕</label>
+            <label><input id="dubBurn" type="checkbox" title="把配音文案写进 MP4 画面"> 烧录配音字幕</label>
             <p class="help-text">需要重新编码画面，不会移除原片已有的字幕。</p>
             <div class="dub-actions"><button id="dubMusicPick" type="button" class="button subtle" title="选择本地干净伴奏，不从原音轨分离人声">选择本地伴奏</button><button id="dubMusicRemove" type="button" class="button subtle" title="取消使用该伴奏，不删除文件">移除伴奏</button></div>
             <p id="dubMusicName" class="help-text" aria-live="polite">未选择伴奏</p>
             <label>伴奏音量（%）<input id="dubMusicVolume" type="number" min="0" max="100" step="1" value="15" title="仅调整伴奏相对音量"></label>
           </details>
-          <p class="help-text">SRT 仅含译文，WAV 保持纯配音。MP4 使用配音，并可选配本地伴奏或画面译文字幕。</p>
+          <p class="help-text">SRT 仅含配音文案，WAV 保持纯配音。MP4 使用配音，并可选配本地伴奏或画面字幕。</p>
           </div>
           <div class="stage-foot">
             <p id="dubNext" class="help-text"></p>
@@ -343,7 +353,7 @@
       <div class="enhance-layout">
         <aside class="panel enhance-tasks" id="ttsDropZone">
           <h2>字幕</h2><button id="ttsImport" class="button primary">导入 SRT</button>
-          <p class="help-text">点击导入或拖入 SRT 文件</p>
+          <p class="help-text">可拖入 SRT 字幕或 MP4 视频</p>
           <p>选择一条或连续多条字幕</p>
           <button id="ttsSelectAll" class="button subtle" disabled>全选字幕</button>
           <div id="ttsCues"></div>
@@ -884,7 +894,7 @@
         </button>
       </div>
       <p id="updateStatus" class="help-text" role="status"></p>
-      <pre id="updateNotes" hidden></pre>
+      <div id="updateNotes" role="region" aria-label="更新公告" tabindex="0" hidden></div>
       <progress id="updateProgress" max="100" value="0" hidden></progress>
       <div class="update-actions">
         <button type="button" id="releasesBtn" class="text-button">

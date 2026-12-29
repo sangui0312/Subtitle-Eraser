@@ -48,6 +48,12 @@ async function run({ win, engine, store, safeStorage, updates }) {
     `document.getElementById("updateDialog").open && document.getElementById("updateStatus").textContent.includes(${JSON.stringify(updateVersion)})`,
     "automatic startup update popup without clicking check",
   );
+  assert.equal(await execute(`(() => {
+    const notes = document.getElementById("updateNotes");
+    return notes.querySelectorAll("h3").length === 2 && notes.querySelectorAll("li").length === 5 &&
+      notes.querySelector("li").textContent === "上传 & 下载" && !notes.querySelector("img,script") &&
+      !/[<>]|unsafe/.test(notes.textContent);
+  })()`), true);
   await screenshot("09-startup-update.png");
   await execute(
     'document.querySelector("#updateDialog .close-dialog").click();',
@@ -131,9 +137,17 @@ async function run({ win, engine, store, safeStorage, updates }) {
     assert.equal(await execute('document.getElementById("ttsText").value'),"Hello world Goodbye world");
     await execute('document.getElementById("ttsSelectAll").click()');
     assert.equal(await execute('document.getElementById("ttsText").value'),"");
-    await execute('window.toolbox.open("dubbing")');
     const videoFixture=path.join(output,"video-translation-phase1","source.mp4");
     if(fs.existsSync(videoFixture)){
+      await execute('document.querySelector("[data-voice-mode=custom]").click()');
+      await until('!document.getElementById("dubbingView").hidden && !document.getElementById("dubScript").hidden && document.getElementById("scriptAdd").disabled',"empty custom mode");
+      await execute('document.querySelector("[data-voice-mode=srt]").click()');
+      await until('!document.getElementById("ttsView").hidden && document.querySelectorAll("#ttsCues input").length>=2',"return to SRT list");
+      for(const type of ["dragEnter","dragOver","drop"])await win.webContents.debugger.sendCommand("Input.dispatchDragEvent",{type,...point,data:{items:[],files:[videoFixture],dragOperationsMask:1}});
+      await until('document.querySelector("[data-voice-mode=original]").getAttribute("aria-pressed")==="true" && document.getElementById("dubSource").textContent.includes("source.mp4") && !document.getElementById("dubRecognize").disabled',"MP4 drop on subtitle panel");
+      await until('document.getElementById("dubVideo").readyState>=2',"video preview on direct import");
+      await screenshot("29-subtitle-video.png");
+      await execute('window.toolbox.open("dubbing")');
       const target=await execute('(()=>{const r=document.getElementById("dubDrop").getBoundingClientRect();return {x:Math.round(r.left+r.width/2),y:Math.round(r.top+r.height/2)}})()');
       for(const type of ["dragEnter","dragOver","drop"])await win.webContents.debugger.sendCommand("Input.dispatchDragEvent",{type,...target,data:{items:[],files:[videoFixture],dragOperationsMask:1}});
       await until('document.getElementById("dubSource").textContent.includes("source.mp4") && document.getElementById("dubVideo").duration>0',"native MP4 drop and playback metadata");
@@ -163,7 +177,7 @@ async function run({ win, engine, store, safeStorage, updates }) {
       await until('document.querySelectorAll("#dubTasks .dub-task").length===2 && document.getElementById("dubSource").textContent.includes("second-dubbing-fixture")',"native multi-video import");
       await execute('Array.from(document.querySelectorAll("#dubTasks button")).find(b=>b.textContent.includes("source.mp4")).click()');
       await until('document.getElementById("dubSource").textContent.includes("source.mp4") && document.querySelectorAll("#dubCues .dub-cue").length===2',"switch task retains subtitles");
-      assert.equal(await execute('document.getElementById("dubBatch").disabled && !document.getElementById("dubSelectAll").checked'),true);
+      assert.equal(await execute('document.querySelector("#dubBatch,#dubSelectAll,#dubTasks input")'),null);
       const expectCue=(index,start,description)=>until(`(()=>{
         const rows=document.querySelectorAll("#dubCues .dub-cue"),video=document.getElementById("dubVideo");
         return rows[${index}]?.matches(".expanded.current-cue") && document.querySelectorAll("#dubCues .dub-cue.expanded").length===1
@@ -178,15 +192,13 @@ async function run({ win, engine, store, safeStorage, updates }) {
       await expectCue(1,4,"cue navigation wins over delayed video position restoration");
       await execute('document.querySelectorAll("#dubSteps li")[3].click()');
       await until('document.getElementById("dubGenerate").getBoundingClientRect().height>0 && !document.getElementById("dubOcr").getBoundingClientRect().height',"voice stage isolates actions");
-      await execute('document.getElementById("dubSelectAll").click()');
-      await until('!document.getElementById("dubBatch").disabled',"select all tasks");
       assert.equal(await execute('(()=>{const [left,middle,right]=document.querySelector(".dub-layout").children;return left.getBoundingClientRect().right<middle.getBoundingClientRect().left && middle.getBoundingClientRect().right<right.getBoundingClientRect().left})()'),true);
       await execute('window.confirm=()=>true;document.querySelector("#dubTasks .dub-task.selected .remove-task").click()');
       await until('document.querySelectorAll("#dubTasks .dub-task").length===1 && document.getElementById("dubSource").textContent.includes("second-dubbing-fixture")',"remove current task switches preview");
       const restoreTarget=await execute('(()=>{const r=document.getElementById("dubDrop").getBoundingClientRect();return {x:Math.round(r.left+r.width/2),y:Math.round(r.top+r.height/2)}})()');
       for(const type of ["dragEnter","dragOver","drop"])await win.webContents.debugger.sendCommand("Input.dispatchDragEvent",{type,...restoreTarget,data:{items:[],files:[videoFixture],dragOperationsMask:1}});
       await until('document.querySelectorAll("#dubTasks .dub-task").length===2 && document.getElementById("dubSource").textContent.includes("source.mp4") && document.querySelectorAll("#dubCues .dub-cue").length===2',"reimport restores removed task");
-      await until('!document.getElementById("dubBatch").disabled && document.getElementById("dubVideo").readyState>=2',"restored task video ready");
+      await until('document.getElementById("dubVideo").readyState>=2',"restored task video ready");
       await execute('document.getElementById("dubModel").value="doubao-seed-tts-3.0";document.getElementById("dubModel").dispatchEvent(new Event("change"))');
       await until('document.getElementById("dubVoice").value.startsWith("multi_") && Array.from(document.getElementById("dubRate").options).some(o=>o.value==="100") && document.getElementById("dubFeedback").dataset.kind==="success"',"video dubbing model setting persisted");
       assert.equal(await execute('window.eraser.dubbing.state().then(p=>p.model)'),"doubao-seed-tts-3.0");
@@ -287,21 +299,6 @@ async function run({ win, engine, store, safeStorage, updates }) {
       await until('document.querySelectorAll("#dubCues textarea")[1]?.value==="画面测试字幕" && document.getElementById("dubStatus").textContent.includes("翻译完成")',"recognized subtitles enter existing translation pipeline");
       await execute('document.getElementById("dubOcrReset").click()');
       await until('document.getElementById("dubOcrHint").textContent.includes("底部 35%") && document.getElementById("dubFeedback").dataset.kind==="success"',"restore default OCR region");
-      const modelFixture=require("./dubbing-fixture.cjs");
-      let finishReview;
-      modelFixture.holdText=new Promise(resolve=>{finishReview=resolve;});
-      try{
-        await execute('document.getElementById("dubSelectAll").checked=true;document.getElementById("dubSelectAll").dispatchEvent(new Event("change"));document.getElementById("dubBatchAction").value="review";document.getElementById("dubBatch").click()');
-        await until('!document.getElementById("dubPause").hidden && !document.getElementById("dubPause").disabled && document.getElementById("dubStatus").textContent.includes("复核中")',"pause is available during a running review");
-        await execute('document.getElementById("dubPause").onclick()');
-        assert.equal(await execute('document.getElementById("dubPause").disabled'),true);
-      }finally{
-        delete modelFixture.holdText;
-        finishReview();
-      }
-      await until('!document.getElementById("dubResume").hidden && document.getElementById("dubStatus").textContent.includes("剩余 1 个")',"pause after finishing the first video");
-      await execute('document.getElementById("dubResume").click()');
-      await until('document.getElementById("dubResume").hidden && document.getElementById("dubFeedback").dataset.kind==="success" && document.getElementById("dubStatus").textContent.includes("成功 1 个")',"resume only the remaining video");
       assert.equal(await execute('document.getElementById("dubSourceLanguage").value'),"auto");
       assert.equal(await execute('document.getElementById("dubSourceLanguage").disabled'),false);
       await execute('document.getElementById("dubRecognize").click()');
@@ -315,10 +312,42 @@ async function run({ win, engine, store, safeStorage, updates }) {
       await until('document.getElementById("dubSource").textContent.includes("source.mp4") && document.getElementById("dubSourceLanguage").value==="auto"',"switch task restores independent source language");
       await execute('Array.from(document.querySelectorAll("#dubTasks button")).find(b=>b.textContent.includes("second-dubbing-fixture")).click()');
       await until('document.getElementById("dubSourceLanguage").value==="th-TH" && document.getElementById("dubSpeechLanguageStatus").dataset.kind==="warning"',"switch back restores saved source hint and recognition result");
-      await execute('document.getElementById("dubSelectAll").checked=true;document.getElementById("dubSelectAll").dispatchEvent(new Event("change"));document.getElementById("dubBatchAction").value="review";document.getElementById("dubBatch").click()');
-      await until('document.getElementById("dubFeedback").dataset.kind==="error" && document.getElementById("dubStatus").textContent.includes("成功 1 个") && !document.getElementById("dubRetryFailed").hidden',"batch review separates successes from failures");
-      await execute('document.getElementById("dubRetryFailed").click()');
-      await until('document.getElementById("dubFeedback").dataset.kind==="error" && document.getElementById("dubStatus").textContent.includes("成功 0 个") && document.getElementById("dubStatus").textContent.includes("失败 1 个")',"retry includes only failed jobs");
+      const mode=async value=>{
+        if(value==="translate")await execute('document.querySelector("[data-page=dubbing]").click()');
+        else {
+          if(await execute('document.getElementById("voiceModes").hidden'))await execute('document.querySelector("[data-page=tts]").click()');
+          await execute(`document.querySelector("[data-voice-mode=${value}]").click()`);
+        }
+        await until(`!document.getElementById("dubbingView").hidden && document.getElementById("voiceModes").hidden===${value==="translate"} && document.querySelector("[data-page=${value==="translate"?"dubbing":"tts"}]").getAttribute("aria-current")==="page" && document.getElementById("dubScript").hidden===${value!=="custom"} && !document.getElementById("dubPick").disabled`,"switch "+value);
+      };
+      await mode("original");
+      assert.equal(await execute('document.querySelectorAll("#dubSteps li:not([hidden])").length===3 && !document.querySelector("[data-dub-review]") && !document.getElementById("dubGenerate").disabled'),true);
+      await execute('document.getElementById("dubGenerate").click()');
+      await until('document.querySelector("[data-dub-listen]")?.disabled===false && !document.getElementById("dubPick").disabled',"original voice from recognition");
+      await mode("custom");
+      await screenshot("27-custom-input.png");
+      await execute('document.getElementById("scriptText").value="测试商品";document.getElementById("scriptAdd").click()');
+      await until('document.querySelector("#dubCues textarea")?.value==="测试商品" && !document.getElementById("dubGenerate").disabled',"custom script");
+      await execute('document.getElementById("stageGo").click()');
+      assert.equal(await execute('document.getElementById("dubGenerate").hidden'),false);
+      await execute('document.getElementById("dubGenerate").click()');
+      await until('!document.getElementById("dubPreview").disabled',"custom synthesis");
+      await screenshot("26-custom-dubbing.png");
+      await execute('document.getElementById("stageGo").click()');
+      assert.equal(await execute('document.getElementById("dubOriginalVolume").offsetWidth>0 && !document.getElementById("dubOriginalVolume").disabled'),true);
+      await execute('document.getElementById("dubOriginalVolume").value="20";document.getElementById("dubOriginalVolume").dispatchEvent(new Event("change"))');
+      await until('document.getElementById("dubStatus").textContent.includes("原声设置已保存")',"original audio volume");
+      await screenshot("28-custom-export.png");
+      await execute('document.querySelector("[data-page=home]").click()');
+      await until('Array.from(document.querySelectorAll("#studioRecent button")).some(b=>b.textContent.includes("second-dubbing-fixture")&&b.textContent.includes("字幕配音"))',"custom recent entry");
+      await execute('Array.from(document.querySelectorAll("#studioRecent button")).find(b=>b.textContent.includes("second-dubbing-fixture")).click()');
+      await until('window.toolbox.mode==="tts" && !document.getElementById("dubScript").hidden && document.querySelector("#dubCues textarea")?.value==="测试商品"',"recent opens custom");
+      await mode("original");
+      await until('document.querySelector("[data-dub-listen]")?.disabled===false',"original audio retained");
+      await mode("custom");
+      await until('document.querySelector("[data-dub-listen]")?.disabled===false && document.getElementById("dubOriginalVolume").value==="20"',"custom audio and volume retained");
+      await mode("translate");
+      assert.equal(await execute('!document.getElementById("dubMode") && document.querySelectorAll("#dubSteps li:not([hidden])").length===5'),true);
       await execute('document.getElementById("settingsBtn").click()');
       await until('!document.getElementById("clearMediaCache").disabled',"temporary audio is available");
       await execute('document.getElementById("clearMediaCache").click()');
@@ -341,7 +370,7 @@ async function run({ win, engine, store, safeStorage, updates }) {
       await until(`window.eraser.dubbing.state().then(p=>p.id===${JSON.stringify(languageRoot)}&&p.cues.every(c=>c.translated&&c.audio)) && document.getElementById("dubStatus").textContent.includes("已切换语言版本")`,"switch back without overwriting translation or voice");
       assert.equal(await execute('document.getElementById("dubBurn").checked'),false);
     }
-    return {passed:true,scope:"central settings, video workbench and native MP4 drop, TTS offline voices and SRT select all"+(fs.existsSync(videoFixture)?", visual subtitles, language recognition, stale translations and voices, targeted batch retry, MP4 export, home summary and temporary audio cleanup":"")};
+    return {passed:true,scope:"central settings, video workbench and native MP4 drop, TTS offline voices and SRT select all"+(fs.existsSync(videoFixture)?", visual subtitles, language recognition, stale translations and voices, original and custom modes, MP4 export, home summary and temporary audio cleanup":"")};
   }
   await execute('document.querySelector("#ttsView .toolbox-back").click();');
   await execute('document.querySelector("[data-open-tool=subtitle]").click();');
@@ -852,12 +881,15 @@ async function run({ win, engine, store, safeStorage, updates }) {
     `document.getElementById("updateDialog").open && !document.getElementById("updateActionBtn").hidden && document.getElementById("updateStatus").textContent.includes(${JSON.stringify(updateVersion)})`,
     "update check UI",
   );
+  const notesScroll = await execute('const box=document.getElementById("updateNotes");box.scrollTop=30;box.scrollTop');
+  assert.ok(notesScroll>0);
   await execute('document.getElementById("updateActionBtn").click();');
   await until(
     'document.getElementById("updateActionBtn").textContent.includes("重启并安装")',
     "verified update download UI",
   );
   assert.equal(updates.getState().phase, "downloaded");
+  assert.equal(await execute('document.getElementById("updateNotes").scrollTop'),notesScroll);
   await screenshot("08-update-settings.png");
   await execute('document.getElementById("updateActionBtn").click();');
   await until(

@@ -3,8 +3,12 @@
   const $=id=>document.getElementById(id), api=window.eraser.dubbing;
   let project=null,busy=false,audioUrl=null,videoMode="source",filter="all",retry=null,activeIds=new Set();
   const drafts=new Map();
-  let tasks=[],checked=new Set();
-  let batchRunning=false, pauseRequested=false, resumeBatch=null, retryFailed=null;
+  let tasks=[],recentProjects=[];
+  const scriptDrafts=new Map();
+  let workspace="translate";
+  const direct=()=>workspace!=="translate";
+  const custom=()=>workspace==="custom";
+  const stages=()=>direct()?[0,3,4]:[0,1,2,3,4];
   let activeTaskId=null;
   const timeSlots=new Map();
   const cueIndex=new Map();
@@ -16,6 +20,7 @@
   $("dubSteps").parentElement.prepend($("dubSteps"));
   function showStage(index){
     if(index!==0&&ocrDrawing)cancelOcrDrawing(true);
+    if(!stages().includes(index))index=3;
     selectedStage=index;
     sections.forEach((section,position)=>{
       section.hidden=index!==position;
@@ -24,7 +29,7 @@
     $("dubGenerate").hidden=index!==3;
     foot.hidden=index===4;
     foot.title="切换到下一阶段的设置，不会自动执行操作";
-    foot.textContent=index===4?"返回":"下一步 · "+stageNames[index+1]+" →";
+    foot.textContent=index===4?"返回":"下一步 · "+stageNames[direct()&&index===0?3:index+1]+" →";
     sections[index].parentElement.scrollTop=0;
   }
   $("dubSteps").setAttribute("role","tablist");
@@ -35,12 +40,12 @@
     tab.onkeydown=event=>{
       if(["Enter"," "].includes(event.key)){event.preventDefault();showStage(index);}
       if(["ArrowLeft","ArrowRight"].includes(event.key)){
-        const target=(index+(event.key==="ArrowRight"?1:4))%5;
+        const order=stages(),target=order[(order.indexOf(index)+(event.key==="ArrowRight"?1:order.length-1))%order.length];
         showStage(target);stageTabs[target].focus();
       }
     };
   });
-  foot.onclick=()=>showStage(Math.min(4,selectedStage+1));
+  foot.onclick=()=>showStage(stages()[stages().indexOf(selectedStage)+1]??4);
   const overlaps=cue=>cue.end-cue.start>available(cue)+0.001;
   const tooLong=cue=>hasAudio(cue)&&cue.audio.duration>available(cue)+0.005;
   const flagged=cue=>!!(cue.ocrUncertain||cue.translationStale||cue.generationError||cue.review?.length||isOver(cue)||cue.audio&&!hasAudio(cue));
@@ -80,12 +85,8 @@
     if(view.hidden||!event.altKey||!["ArrowUp","ArrowDown"].includes(event.key))return;
     event.preventDefault();moveCue(event.key==="ArrowUp"?-1:1);
   });
-  window.addEventListener("open-dub-project",event=>{
-    if(busy){status("当前任务正在执行，完成后可切换视频。","warning");return;}
-    if(event.detail!==project?.id)run("切换视频任务…",()=>api.select(event.detail),"已打开视频任务");
-  });
   function updateActivity(){
-    window.dispatchEvent(new CustomEvent("dubbing-activity",{detail:{tasks,activeId:busy?activeTaskId:null}}));
+    window.dispatchEvent(new CustomEvent("dubbing-activity",{detail:{tasks:recentProjects,activeId:busy?activeTaskId:null}}));
   }
   function indexCues(){
     timeSlots.clear();
@@ -228,18 +229,12 @@
       if(button.classList.contains("toolbox-back"))continue;
       button.disabled=busy;
     }
-    $("dubPause").hidden=!batchRunning;
-    $("dubPause").disabled=pauseRequested;
-    $("dubPause").textContent=pauseRequested?"当前视频完成后暂停…":"处理完当前视频后暂停";
-    $("dubResume").hidden=busy||!resumeBatch;
-    $("dubRetryFailed").hidden=busy||!retryFailed||!!resumeBatch;
     if(busy)return;
-    $("dubBatch").disabled=!checked.size;
-    $("dubBatch").title=checked.size?"仅处理勾选的 "+checked.size+" 个视频":"先在左侧勾选视频";
-    $("dubBatch").textContent=checked.size?"执行批量操作（"+checked.size+"）":"请先勾选视频";
+    for(const id of ["scriptText","scriptStart","scriptEnd","scriptNow","scriptAdd","directLocale"])$(id).disabled=!has;
+    $("dubOriginalVolume").disabled=!project?.hasAudio;
+    $("dubSoundHint").textContent=project?.hasAudio?"原声包含人声和背景音乐。":"当前视频没有原声音轨。";
     $("cuePrev").disabled=$("cueNext").disabled=$("dubCues").querySelectorAll(".dub-cue").length<2;
     $("cueProblem").disabled=!cues.some(flagged);
-    $("dubSelectAll").disabled=!tasks.length;
     for(const button of view.querySelectorAll("[data-dub-synth]"))button.disabled=project?.locale!==$("dubLocale").value||!translatedCue(cueIndex.get(button.dataset.dubSynth));
     for(const button of view.querySelectorAll("[data-dub-listen]"))button.disabled=!hasAudio(cueIndex.get(button.dataset.dubListen));
     const mismatch=project?.locale!==$("dubLocale").value&&cues.some(c=>c.translated);
@@ -285,7 +280,7 @@
   }
   const available=cue=>timeSlots.get(cue.id);
   const isOver=cue=>cue.end-cue.start>available(cue)+0.001||(hasAudio(cue)&&cue.audio.duration>available(cue)+0.005);
-  const needsReview=cue=>translatedCue(cue)&&(cue.needsReview||!Array.isArray(cue.review)||cue.review.length>0);
+  const needsReview=cue=>!direct()&&translatedCue(cue)&&(cue.needsReview||!Array.isArray(cue.review)||cue.review.length>0);
   function matches(cue,kind){
     switch(kind){
       case "pending":return translatedCue(cue)&&!hasAudio(cue);
@@ -309,21 +304,25 @@
     const over=cues.filter(isOver).length,failures=cues.filter(c=>c.generationError).length;
     const exported=localeMatches?Object.keys(project?.exports||{}).filter(k=>project.exports[k]):[];
     const finished=[!!project,total>0&&translated===total,total>0&&reviewed===total&&!issues,total>0&&generated===total&&!over&&!failures,exported.length>0];
+    if(direct()){
+      finished[0]=!!total&&!unconfirmed;finished[1]=finished[2]=true;
+    }
     const step=finished.indexOf(false);
     const current=phaseProgress?.index??(step===-1?4:step);
-    const details=[total?total+" 条字幕":project?"待识别":"待导入",total?translated+"/"+total+" 条":"待翻译",total?reviewed+"/"+total+" 条"+(issues?" · "+issues+" 条疑点":""):"待审查",total?generated+"/"+total+" 条"+(over?" · "+over+" 条冲突":""):"待生成",exported.length?exported.map(k=>k.toUpperCase()).join(" / ")+" 已导出":"待导出"];
+    const details=[total?total+(custom()?" 段文案":" 条字幕"):custom()?"待添加文案":project?"待识别":"待导入",total?translated+"/"+total+" 条":"待翻译",total?reviewed+"/"+total+" 条"+(issues?" · "+issues+" 条疑点":""):"待审查",total?generated+"/"+total+" 条"+(over?" · "+over+" 条冲突":""):"待生成",exported.length?exported.map(k=>k.toUpperCase()).join(" / ")+" 已导出":"待导出"];
     [...$("dubSteps").children].forEach((item,i)=>{
       const working=phaseProgress?.index===i;
       const error=phaseFailure===i||(i===3&&failures>0);
       const warning=(i===1&&unconfirmed>0)||(i===2&&issues>0)||(i===3&&over>0);
       const kind=working?"working":error?"error":warning?"warning":finished[i]?"done":i===current?"current":"pending";
       item.dataset.state=kind;
-      item.querySelector(".dub-step-icon").textContent=kind==="done"?"✓":kind==="error"?"!":kind==="warning"?"!":i+1;
+      item.querySelector(".dub-step-icon").textContent=kind==="done"?"✓":kind==="error"?"!":kind==="warning"?"!":stages().indexOf(i)+1;
       item.querySelector(".dub-step-detail").textContent=working?(phaseProgress.stage==="extract"?"正在抽帧":"处理中 "+phaseProgress.done+"/"+phaseProgress.total):i===1&&unconfirmed?unconfirmed+" 条原文待核对":details[i];
       if(i===current&&step!==-1)item.setAttribute("aria-current","step");else item.removeAttribute("aria-current");
     });
-    $("dubSummary").textContent=total?"共 "+total+" 条字幕"+(unconfirmed?" · "+unconfirmed+" 条原文待核对":""):"";
-    const steps=["先导入 MP4 视频。",unconfirmed?"请核对标记的画面字幕原文。":total?"选择目标语言并翻译字幕。":"识别原声、画面字幕或导入已有 SRT。","审查译文，可单独修正疑点。",over?"处理超时字幕，再预览成片。":"选择音色并生成配音。","预览译声视频后导出所需格式。"];
+    $("dubCueTitle").textContent=direct()?"文案校对":"字幕校对";
+    $("dubSummary").textContent=total?"共 "+total+(custom()?" 段文案":" 条字幕")+(unconfirmed?" · "+unconfirmed+" 条原文待核对":""):"";
+    const steps=["先导入 MP4 视频。",unconfirmed?"请核对标记的画面字幕原文。":total?"选择目标语言并翻译字幕。":"识别原声、画面字幕或导入已有 SRT。","审查译文，可单独修正疑点。",over?"处理超时字幕，再预览成片。":"选择音色并生成配音。","预览配音视频后导出所需格式。"];
     const missing=total-translated, voiceMissing=total-generated;
     const conflicts=cues.filter(overlaps).length, long=cues.filter(tooLong).length;
     const limits=[];
@@ -337,6 +336,11 @@
     if(!total)$("dubNext").textContent=project?"选择识别原声、识别画面字幕或导入 SRT。":"先添加视频，再选择字幕来源。";
     else if(unconfirmed)$("dubNext").textContent=unconfirmed+" 句原文待确认，点击「下一处问题」定位。";
     else if(conflicts||long)$("dubNext").textContent=limits.join(" · ");
+    if(direct()){
+      $("stageNote").textContent=!total&&custom()?"请先添加配音文案":limits.length?limits.join(" · ").replace("翻译或确认原文","填写文案或确认原文"):"可以预览并导出配音";
+      if(!project)$("dubNext").textContent="请先添加 MP4 视频。";
+      else if(!total)$("dubNext").textContent=custom()?"填写文案和起止时间，添加到时间轴。":"识别原声、画面字幕或导入 SRT，无需翻译。";
+    }
     for(const button of view.querySelectorAll("[data-dub-filter]")){
       const value=button.dataset.dubFilter;
       const label=({all:"全部",stale:"待重译",pending:"待配音",over:"配音超时",overlap:"时间重叠",review:"待审查",issues:"有疑点",ocr:"原文待核对",error:"失败"})[value];
@@ -347,34 +351,22 @@
     }
     const regenerate=total>0&&generated===total;
     $("dubGenerate").textContent=regenerate?"重新生成全片配音":generated?"继续生成配音":"生成全片配音";
-    $("dubGenerate").title=regenerate?"再次合成全部字幕，不复用已有配音":"逐句生成译文音频，复用参数一致的配音";
+    $("dubGenerate").title=regenerate?"再次合成全部字幕，不复用已有配音":"逐句生成音频，复用参数一致的配音";
   }
   function hint(button,text){button.title=text;}
   async function refreshTasks(){
-    const result=await api.list();
-    tasks=result.projects;
-    const existing=new Set(tasks.map(task=>task.id));
-    for(const id of checked)if(!existing.has(id))checked.delete(id);
-    for(const batch of [resumeBatch,retryFailed]){
-      if(batch)batch.ids=batch.ids.filter(id=>existing.has(id));
-    }
-    if(!resumeBatch?.ids.length)resumeBatch=null;
-    if(!retryFailed?.ids.length)retryFailed=null;
-    if(resumeBatch)$("dubResume").textContent="继续"+batchLabel(resumeBatch)+"（"+resumeBatch.ids.length+"）";
-    if(retryFailed)$("dubRetryFailed").textContent="重试失败视频（"+retryFailed.ids.length+"）";
+    const result=await api.list(workspace);
+    recentProjects=result.projects;
+    tasks=result.visible;
     renderTasks();
     updateActivity();
   }
   function renderTasks(){
     $("dubTaskCount").textContent=tasks.length;
     const complete=tasks.filter(t=>t.total&&t.generated===t.total&&!t.over&&!t.error).length;
-    $("dubQueueSummary").textContent=tasks.length?complete+" 个可交付 · "+(tasks.length-complete)+" 个待处理 · 已选 "+checked.size:"任务记录自动保存";
-    $("dubSelectAll").checked=tasks.length>0&&checked.size===tasks.length;
-    $("dubSelectAll").indeterminate=checked.size>0&&checked.size<tasks.length;
+    $("dubQueueSummary").textContent=tasks.length?complete+" 个可交付 · "+(tasks.length-complete)+" 个待处理":"任务记录自动保存";
     const rows=tasks.map(t=>{
       const row=document.createElement("div");row.className="task-item dub-task"+(project?.id===t.id?" selected":"");row.dataset.task=t.id;row.dataset.active=String(project?.id===t.id);
-      const check=document.createElement("input");check.type="checkbox";check.checked=checked.has(t.id);check.title="勾选此视频进行批量处理";check.setAttribute("aria-label","勾选 "+t.name);
-      check.onchange=()=>{if(check.checked)checked.add(t.id);else checked.delete(t.id);renderTasks();controls();};
       const button=document.createElement("button");button.type="button";button.className="dub-task-select";button.title="切换到 "+t.name+" 的字幕与配音";
       const thumb=document.createElement("span");thumb.className="task-thumb";
       const svg=document.createElementNS("http://www.w3.org/2000/svg","svg"),use=document.createElementNS("http://www.w3.org/2000/svg","use");
@@ -383,7 +375,7 @@
       const name=document.createElement("strong");name.className="task-name";name.textContent=t.name;name.title=t.name;
       const sub=document.createElement("span");sub.className="task-subline";
       const pill=document.createElement("span");pill.className="task-pill";
-      const [label,kind]=t.error?["失败","error"]:!t.total?["待识别",""]:t.translated<t.total?["待翻译",""]:t.generated<t.total?["待配音 "+t.generated+"/"+t.total,""]:t.over?["时长超出 "+t.over,"warning"]:t.exported?["已导出","completed"]:["可导出","completed"];
+      const [label,kind]=t.error?["失败","error"]:!t.total?[t.mode==="custom"?"待添加文案":"待识别",""]:t.translated<t.total?[t.mode==="original"||t.mode==="custom"?"待核对":"待翻译",""]:t.generated<t.total?["待配音 "+t.generated+"/"+t.total,""]:t.over?["时长超出 "+t.over,"warning"]:t.exported?["已导出","completed"]:["可导出","completed"];
       pill.textContent=label;if(kind)pill.classList.add(kind);
       const duration=document.createElement("span");duration.textContent=([...$("dubLocale").options].find(option=>option.value===t.locale)?.text||t.locale||"")+" · "+t.duration.toFixed(1)+" 秒";
       sub.append(pill,duration);info.append(name,sub);
@@ -391,7 +383,7 @@
       button.append(thumb,info);button.onclick=()=>run("切换视频任务…",()=>api.select(t.id),"已切换到 "+t.name);
       const remove=document.createElement("button");remove.className="remove-task";remove.title="移除任务记录，重新导入同一视频可恢复";remove.setAttribute("aria-label","移除 "+t.name);
       remove.textContent="×";remove.onclick=()=>{if(confirm("移除「"+t.name+"」的任务记录？重新导入该视频可恢复。"))run("正在移除任务…",()=>api.remove(t.id),"任务已移除");};
-      row.append(check,button,remove);return row;
+      row.append(button,remove);return row;
     });
     if(!rows.length){const empty=document.createElement("div");empty.className="list-empty";empty.textContent="这里会显示你的视频任务，也可以直接拖入视频文件";rows.push(empty);}
     $("dubTasks").replaceChildren(...rows);
@@ -418,7 +410,7 @@
     $("dubOriginal").classList.add("active");$("dubPreview").classList.remove("active");render();
   }
   function applyProject(result){
-    const changed=project?.id!==result.id;
+    const changed=project?.id!==result.id||project?.mode!==result.mode;
     const languageChanged=project?.locale!==result.locale;
     if(changed||languageChanged||project?.glossary!==result.glossary)$("dubGlossary").value=result.glossary||"";
     project=result;
@@ -450,6 +442,10 @@
     audioUrl=URL.createObjectURL(new Blob([bytes],{type:"audio/wav"}));audio.src=audioUrl;audio.play().catch(()=>{});
   }
   function settings(id){return {id,model:$("dubModel").value,voice:$("dubVoice").value,rate:Number($("dubRate").value),style:$("dubStyle").value};}
+  async function inWorkspace(result){
+    if(result?.id&&(result.mode||"translate")!==workspace)return api.mode({mode:workspace});
+    return result;
+  }
   async function run(message,action,success="操作完成",canRetry=false){
     if(busy)return;
     if(ocrDrawing)cancelOcrDrawing(true);
@@ -459,8 +455,8 @@
     let outcome;
     try{
       await saveDrafts();
-      const result=await action();
-      if(result?.removed){if(result.project)applyProject(result.project);else clearProject();}
+      const result=await inWorkspace(await action());
+      if(result?.removed){if(result.project)applyProject(await inWorkspace(result.project));else clearProject();}
       else if(result?.id)applyProject(result);
       if(result===null)outcome={message:"操作已取消",kind:"idle"};
       else{
@@ -471,7 +467,7 @@
       phaseFailure=phaseProgress?.index??null;
       outcome={message:"操作失败："+error.message,kind:"error"};
       try{
-        const recovered=await api.state();
+        const recovered=await inWorkspace(await api.state());
         if(recovered){
           if(phaseFailure===1)$("dubLocale").value=recovered.locale;
           applyProject(recovered);
@@ -494,14 +490,14 @@
       activeTaskId=value.projectId;
       updateActivity();
     }
-    const labels={synth:"配音",fit:"时长适配",translate:"翻译",review:"复核",correct:"修正并复核",recognize:"识别",ocr:"识别画面字幕",export:"导出",batch:"批量处理"};
+    const labels={synth:"配音",fit:"时长适配",translate:"翻译",review:"复核",correct:"修正并复核",recognize:"识别",ocr:"识别画面字幕",export:"导出"};
     const index={recognize:1,ocr:1,translate:1,review:2,correct:2,synth:3,fit:3,export:4}[value.task];
     if(index!==undefined&&(!value.projectId||value.projectId===project?.id)){phaseProgress={index,done:value.done,total:value.total,stage:value.stage};updateOverview();}
     activeIds=new Set(value.ids||[]);
     const progress=$("dubProgress");progress.hidden=false;progress.max=value.total;
     if(value.stage==="extract")progress.removeAttribute("value");else progress.value=value.done;
     const detail=value.stage==="extract"?"正在裁切并抽取视频画面":labels[value.task]+"中 · "+value.done+"/"+value.total+(value.task==="ocr"?" 张去重画面":"");
-    status((value.batchTotal?"批量 "+value.batchDone+"/"+value.batchTotal+" · ":"")+detail+(value.name?" · "+value.name:"")+(value.index?" · 第 "+value.index+" 句":""),"working");
+    status(detail+(value.name?" · "+value.name:"")+(value.index?" · 第 "+value.index+" 句":""),"working");
     const taskRow=Array.from($("dubTasks").querySelectorAll(".dub-task")).find(row=>row.dataset.task===value.projectId);
     if(taskRow){const pill=taskRow.querySelector(".task-pill");pill.className="task-pill processing";pill.textContent=labels[value.task]+" "+value.done+"/"+value.total;}
     for(const row of $("dubCues").children){
@@ -539,6 +535,27 @@
     note.textContent=message;
   }
   function render(){
+    $("dubFitHint").textContent=direct()?"仅本地变速，最高 1.2 倍。仍超时请手动调整时间或语速。":"优先本地变速，最高 1.2 倍。精简建议由你确认后采用。";
+    $("dubFit").title=$("dubFitHint").textContent;
+    $("directLanguage").hidden=!direct();
+    $("directLocale").value=project?.locale||"zh-CN";
+    $("dubScript").hidden=!custom();
+    $("dubRecognition").hidden=custom();
+    $("dubOriginalVolume").value=project?.renderSettings?.original||0;
+    $("dubSteps").classList.toggle("direct",direct());
+    stageTabs[0].querySelector("strong").textContent=custom()?"编写文案":"导入识别";
+    for(const i of [1,2])stageTabs[i].hidden=direct();
+    if(!stages().includes(selectedStage))showStage(0);
+    const scriptKey=custom()&&project?project.id:"";
+    if($("scriptText").dataset.project!==scriptKey){
+      const old=$("scriptText").dataset.project;
+      if(old)scriptDrafts.set(old,["scriptText","scriptStart","scriptEnd"].map(id=>$(id).value));
+      $("scriptText").dataset.project=scriptKey;
+      $("scriptText").value="";
+      $("scriptStart").value=scriptKey?project.cues.at(-1)?.end||0:0;
+      $("scriptEnd").value=scriptKey?Math.floor(project.duration*1000)/1000:0;
+      if(scriptDrafts.has(scriptKey))[$("scriptText").value,$("scriptStart").value,$("scriptEnd").value]=scriptDrafts.get(scriptKey);
+    }
     indexCues();
     $("dubSource").textContent=project?project.name+" · "+project.duration.toFixed(2)+" 秒":"视频预览";
     $("dubSource").title=project?.name||"";
@@ -558,7 +575,7 @@
       if(!matches(cue,filter))return [];
       const row=document.createElement("article");row.className="dub-cue";row.dataset.cueId=cue.id;
       const brief=document.createElement("div");brief.className="cue-summary";
-      for(const text of [cue.text,cue.translationStale?"原文已修改，待重译":cue.translated||"待翻译"]){
+      for(const text of direct()?[cue.text]:[cue.text,cue.translationStale?"原文已修改，待重译":cue.translated||"待翻译"]){
         const part=document.createElement("span");part.textContent=text;brief.append(part);
       }
       row.onclick=event=>{if(!event.target.closest("button,input,textarea,audio,details,label"))selectRow(row);};
@@ -593,7 +610,8 @@
         bindDraft(input,field);range.append(input);
       }
       const texts=document.createElement("div");texts.className="dub-texts";
-      for(const [field,label] of [["text","原文"],["translated","译文"]]){
+      texts.classList.toggle("direct",direct());
+      for(const [field,label] of direct()?[["text","配音文案"]]:[["text","原文"],["translated","译文"]]){
         const wrapper=document.createElement("label");wrapper.textContent=label;
         const input=document.createElement("textarea");input.rows=2;input.value=cue[field];input.maxLength=3000;
         if(cue.translationStale&&field==="translated"){
@@ -667,7 +685,12 @@
         const result=document.createElement("p");result.className="help-text";
         result.textContent="中文回译（仅供核对）："+cue.backTranslation.text;reviewActions.append(result);
       }
-      texts.after(reviewActions,review);
+      if(!direct())texts.after(reviewActions,review);
+      if(custom()){
+        const remove=document.createElement("button");remove.className="button subtle";remove.textContent="删除本句";remove.title="删除这句文案和配音";
+        remove.onclick=()=>{if(confirm("删除这句文案和对应配音？"))run("删除文案…",()=>api.script({remove:cue.id}),"已删除本句");};
+        actions.append(remove);
+      }
       if(cue.ocrSource){
         const sourceActions=document.createElement("div");sourceActions.className="dub-ocr-cue";
         if(cue.ocrUncertain){
@@ -692,84 +715,37 @@
       if(!cue.ocrUncertain&&!cue.translationStale&&!cue.generationError){
         if(overlaps(cue))badge.textContent="字幕时间重叠";
         else if(tooLong(cue))badge.textContent="配音超出 "+(cue.audio.duration-available(cue)).toFixed(2)+" 秒";
-        else if(!cue.translated)badge.textContent="待翻译";
+        else if(!cue.translated)badge.textContent=direct()?"待填写":"待翻译";
         else if(cue.review?.length)badge.textContent="译文有疑点";
         badge.dataset.label=badge.textContent;
       }
       range.after(brief);
       return [row];
     });
-    if(!rows.length){const empty=document.createElement("div");empty.className="dub-empty";empty.textContent=cues.length?"当前筛选没有符合条件的字幕":"导入视频后识别原声、画面字幕或已有 SRT。";rows.push(empty);}
+    if(!rows.length){const empty=document.createElement("div");empty.className="dub-empty";empty.textContent=cues.length?"当前筛选没有符合条件的字幕":custom()?"请添加配音文案。":"导入视频后识别原声、画面字幕或已有 SRT。";rows.push(empty);}
     const expanded=rows.find(item=>item.dataset.cueId===selectedCue)||(rows.length===1?rows[0]:null);
     selectedCue=expanded?.dataset.cueId||null;
     if(selectedCue)expanded.classList.add("expanded");
     $("dubCues").replaceChildren(...rows);$("dubCues").scrollTop=scroll;updatePlayback();controls();highlightCue();
   }
-  $("dubPick").onclick=()=>run("正在导入…",api.pick,"视频导入成功，请选择字幕来源");
+  $("dubPick").onclick=()=>run("正在导入…",api.pick,()=>custom()?"视频导入成功，请添加配音文案。":"视频导入成功，请选择字幕来源");
   const drop=$("dubDrop");
   drop.ondragover=e=>{e.preventDefault();e.dataTransfer.dropEffect="copy";};
-  drop.ondrop=e=>{e.preventDefault();const files=Array.from(e.dataTransfer.files);if(!files.length){retry=null;status("导入失败：请选择 MP4。","error");return;}run("正在导入视频…",()=>api.dropMany(files),"视频导入成功，请选择字幕来源");};
-  $("dubSelectAll").onchange=()=>{checked=$("dubSelectAll").checked?new Set(tasks.map(t=>t.id)):new Set();renderTasks();controls();};
-  function batchLabel(input){
-    const value=input.kind?"export:"+input.kind:input.operation;
-    return Array.from($("dubBatchAction").options).find(option=>option.value===value).text;
-  }
-  function runBatch(input,mode){
-    if(busy)return;
-    const label=batchLabel(input);
-    const details={
-      ocr:"使用各视频的字幕区域和精度，跳过已有字幕的视频。",
-      recognize:"使用各视频的原声语言设置，跳过已有字幕的视频。",
-      translate:"只翻译缺失或已失效的译文。目标语言为 "+$("dubLocale").selectedOptions[0].text+"。",
-      synth:"将所选音色、语速和风格应用到这些视频。",
-      review:"按各视频的当前译文审查商品信息。",
-      fit:"优先本地变速。需要改写的句子会保留建议，等待确认。",
-      export:"选择一个文件夹保存成片，同名文件会自动编号。"
-    };
-    const description=mode==="new"?details[input.operation]:"沿用该批次的参数。";
-    if(!confirm("对 "+input.ids.length+" 个视频执行「"+label+"」？"+description))return;
-    run("准备批量处理 "+input.ids.length+" 个视频…",async()=>{
-      batchRunning=true;pauseRequested=false;controls();
-      try{
-        return await api.batch(input);
-      }finally{
-        batchRunning=false;pauseRequested=false;
-      }
-    },result=>{
-      const summary=result.batchResult;
-      const retained=mode==="resume"&&retryFailed?retryFailed.ids:[];
-      const failedIds=[...new Set([...retained,...summary.errors.map(item=>item.id)])];
-      retryFailed=failedIds.length?{...input,ids:failedIds}:null;
-      resumeBatch=summary.remainingIds.length?{...input,ids:summary.remainingIds}:null;
-      const parts=[label+"成功 "+summary.succeeded+" 个"];
-      if(summary.skipped)parts.push("跳过 "+summary.skipped+" 个");
-      if(summary.failed)parts.push("失败 "+summary.failed+" 个");
-      if(resumeBatch)parts.push("已暂停，剩余 "+summary.remainingIds.length+" 个");
-      const errors=summary.errors.slice(0,3).map(item=>item.name+"："+item.message);
-      return {message:[parts.join(" · "),...errors].join("\n"),kind:summary.failed?"error":resumeBatch?"warning":"success"};
+  drop.ondrop=e=>{e.preventDefault();const files=Array.from(e.dataTransfer.files);if(!files.length){retry=null;status("导入失败：请选择 MP4。","error");return;}run("正在导入视频…",()=>api.dropMany(files),()=>custom()?"视频导入成功，请添加配音文案。":"视频导入成功，请选择字幕来源");};
+  $("directLocale").onchange=()=>run("保存配音语言…",()=>api.mode({mode:project.mode,locale:$("directLocale").value}),"已保存配音语言。");
+  $("dubOriginalVolume").onchange=()=>run("保存原声设置…",()=>api.renderSettings({original:Number($("dubOriginalVolume").value)}),"原声设置已保存，预览和 MP4 导出生效。");
+  $("scriptNow").onclick=()=>{$("scriptStart").value=video.currentTime.toFixed(3);};
+  $("scriptAdd").onclick=()=>{
+    const input={text:$("scriptText").value,start:$("scriptStart").value,end:$("scriptEnd").value};
+    if(!input.start||!input.end)return status("请填写开始和结束时间。","error");
+    run("保存配音文案…",()=>api.script(input),result=>{
+      $("scriptText").value="";$("scriptStart").value=input.end;
+      $("scriptEnd").value=Math.floor(result.duration*1000)/1000;
+      filter="all";return "已添加文案，可继续添加或进入配音。";
     });
-  }
-  $("dubBatch").onclick=()=>{
-    const [operation,kind]=$("dubBatchAction").value.split(":");
-    const input={ids:[...checked],operation,kind,locale:$("dubLocale").value,...settings()};
-    if(resumeBatch&&!confirm("开始新批次将替换暂停的队列，已完成的结果会保留。继续吗？"))return;
-    runBatch(input,"new");
   };
-  $("dubPause").onclick=async()=>{
-    if(!batchRunning||pauseRequested)return;
-    pauseRequested=true;controls();
-    try{
-      const response=await api.stopBatch();
-      if(!response.requested&&batchRunning){pauseRequested=false;controls();}
-    }catch(error){
-      if(!batchRunning)return;
-      pauseRequested=false;controls();status(error.message,"error");
-    }
-  };
-  $("dubResume").onclick=()=>runBatch(resumeBatch,"resume");
-  $("dubRetryFailed").onclick=()=>runBatch(retryFailed,"retry");
   $("dubSrt").onclick=()=>{
-    if(project?.cues.length&&!confirm("导入新 SRT 将替换当前原文、译文和配音。继续吗？"))return;
+    if(project?.cues.length&&!confirm("导入新 SRT 将替换当前模式的字幕和配音。继续吗？"))return;
     run("导入字幕…",api.subtitles,"原文字幕导入成功");
   };
   $("dubSourceLanguage").onchange=()=>{
@@ -777,7 +753,7 @@
     run("保存原声语言设置…",()=>api.sourceLanguage(language),result=>result.speechRecognition&&result.speechRecognition.languageHint!==language?"原声语言已保存，重新识别原声时生效":"原声语言设置已保存");
   };
   $("dubRecognize").onclick=()=>{
-    if(project?.cues.length&&!confirm("重新识别会替换已有字幕、译文及配音，继续？"))return;
+    if(project?.cues.length&&!confirm("重新识别会替换当前模式的字幕及配音，继续？"))return;
     cancelOcrDrawing(true);
     run("正在提取音频并识别…",async()=>{const result=await api.recognize();filter="all";return result;},result=>{
       const detected=result.speechRecognition.detectedLanguages.map(language=>language.label);
@@ -802,7 +778,7 @@
     run("保存识别精度…",()=>api.ocrSettings({region:ocrSettings().region,fps}),"识别精度已保存");
   };
   $("dubOcr").onclick=()=>{
-    if(project?.cues.length&&!confirm("重新识别画面字幕后将替换已有字幕、译文与配音，继续？"))return;
+    if(project?.cues.length&&!confirm("重新识别画面字幕会替换当前模式的字幕及配音，继续？"))return;
     cancelOcrDrawing(true);
     run("正在抽取画面字幕…",async()=>{const result=await api.recognizeVisual();filter="all";return result;},result=>{
       const count=result.cues.filter(c=>c.ocrUncertain).length;
@@ -831,7 +807,7 @@
   $("dubVoice").onchange=saveSettings;
   $("dubRate").onchange=saveSettings;
   $("dubStyle").onchange=saveSettings;
-  $("dubAudition").onclick=()=>run("读取内置试听…",async()=>{playAudio((await window.eraser.tts.sample($("dubLocale").value,$("dubVoice").value,provider())).bytes);},provider()==="doubao"?"播放官方音色样例（普通话或英语）":"正在播放内置音色");
+  $("dubAudition").onclick=()=>run("读取内置试听…",async()=>{playAudio((await window.eraser.tts.sample($("dubLocale").value==="zh-CN"?"zh-TW":$("dubLocale").value,$("dubVoice").value,provider())).bytes);},provider()==="doubao"?"播放官方音色样例（普通话或英语）":$("dubLocale").value==="zh-CN"?"正在播放内置台湾普通话样音，实际生成使用普通话。":"正在播放内置音色");
   $("dubGenerate").onclick=()=>{
     const force=project.cues.length>0&&project.cues.every(hasAudio)&&!drafts.size;
     if(force&&!confirm("全部字幕已有配音。确认重新合成全部 "+project.cues.length+" 句？如仅需修改一句，可使用该句的重新生成按钮。"))return;
@@ -847,7 +823,7 @@
   $("dubMusicVolume").onchange=()=>run("正在保存伴奏音量…",()=>api.renderSettings({volume:$("dubMusicVolume").value}),"伴奏音量已保存");
   $("dubBurn").onchange=()=>run("正在保存导出设置…",()=>api.renderSettings({burn:$("dubBurn").checked}),"字幕烧录设置已保存");
   $("dubOriginal").onclick=()=>{playVideo("source");status("已切回原片","success");};
-  $("dubPreview").onclick=()=>run("正在合成预览…",async()=>{const result=await api.mixPreview();project=result;playVideo("output");return result;},"译声视频预览已就绪",true);
+  $("dubPreview").onclick=()=>run("正在合成预览…",async()=>{const result=await api.mixPreview();project=result;playVideo("output");return result;},"配音视频预览已就绪",true);
   $("dubRetry").onclick=()=>retry?.();
   for(const button of view.querySelectorAll("[data-dub-filter]"))button.onclick=()=>{
     if(busy)return;
@@ -861,7 +837,7 @@
     dubReview:"检查商品信息、促销条件及本土化表达疑点",
     dubAudition:"播放选定语言和音色的内置样音",
     dubFit:"适配所有超时配音，严重超时提供同义建议",
-    dubPreview:"合成译声预览，需完成配音并解决时长冲突",
+    dubPreview:"合成配音预览，需完成配音并解决时长冲突",
     dubOriginal:"切换回原始视频及原声"
   }))hint($(id),text);
   async function initialize(){
@@ -877,10 +853,41 @@
       }
       groups.get(group).append(new Option(label,code));
     }
+    $("directLocale").replaceChildren(new Option("普通话","zh-CN"),...[...$("dubLocale").options].map(o=>new Option(o.text,o.value)));
+    $("dubLocale").add(new Option("普通话","zh-CN"));
+    $("dubLocale").lastElementChild.hidden=true;
     voiceSets={google:await window.eraser.tts.googleVoices(),doubao:await window.eraser.tts.doubaoVoices()};
     project=await api.state();
+    workspace=project?.mode||"translate";
     $("dubLocale").value=project?.locale||"th-TH";$("dubModel").value=project?.model||"gemini-3.8-flash-tts";modelOptions(project?.voice||"Kore",project?.rate||0);$("dubStyle").value=project?.style||"";
     await refreshTasks();if(project)playVideo("source");render();
   }
-  initialize().catch(error=>status("加载失败："+error.message,"error"));
+  const ready=initialize();
+  ready.catch(error=>status("加载失败："+error.message,"error"));
+  window.videoVoice=Object.freeze({
+    async open(mode,id,files){
+      try{await ready;}catch(error){toast(error.message,true);return false;}
+      if(busy){
+        if(mode===workspace&&!files&&(!id||id===project?.id))return true;
+        toast("当前视频正在处理，完成后可切换。",true);return false;
+      }
+      if(!["original","custom","translate"].includes(mode))return false;
+      const changed=workspace!==mode;
+      if(!changed&&!files&&(!id||id===project?.id))return true;
+      const previous=workspace;
+      const tip=mode==="original"?"识别原声或画面字幕后即可配音，无需翻译。":mode==="custom"?"填写文案并添加到时间轴。":"可识别原声、画面字幕或导入 SRT。";
+      await run("正在打开视频…",async()=>{
+        const selected=files?await api.dropMany(files):id&&id!==project?.id?await api.select(id):await api.state();
+        const result=selected&&(selected.mode||"translate")!==mode?await api.mode({mode}):selected;
+        workspace=mode;
+        if(!result){showStage(0);filter="all";}
+        return result||undefined;
+      },result=>result?tip:"请先添加 MP4 视频。");
+      if(workspace!==mode||$("dubFeedback").dataset.kind==="error"){
+        if(!project)workspace=previous;
+        toast($("dubStatus").textContent,true);return false;
+      }
+      return true;
+    }
+  });
 })();

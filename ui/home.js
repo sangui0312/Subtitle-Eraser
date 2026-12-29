@@ -34,6 +34,7 @@
   };
   get("studioTheme").onclick=()=>get("homeTheme").click();
   get("studioSettings").onclick=get("manageKeys").onclick=()=>get("homeSettings").click();
+  window.addEventListener("studio-page",syncPage);
   const pageObserver=new MutationObserver(syncPage);
   for(const id of ["toolHome","subtitleView","enhanceView","dubbingView","ttsView","productView"])pageObserver.observe(get(id),{attributes:true,attributeFilter:["hidden"]});
   syncPage();
@@ -61,8 +62,9 @@
     const item=event.target.closest("[data-job],[data-task]");
     if(item)remember(item.dataset.job||item.dataset.task);
   },true);
+  const videoTool=task=>["original","custom"].includes(task.mode)?"tts":"dubbing";
   function showRecent(){
-    const rows=[...videos,...projects.map(task=>({...task,kind:"dubbing"}))];
+    const rows=[...videos,...projects.map(task=>({...task,kind:videoTool(task)}))];
     const stamp=task=>Math.max(recent[task.id]||0,task.createdAt||0,task.finishedAt||0);
     rows.sort((left,right)=>stamp(right)-stamp(left));
     const list=get("studioRecent");
@@ -74,8 +76,7 @@
       button.append(names[task.kind],title,note,"→");
       button.onclick=async()=>{
         remember(task.id);
-        await window.toolbox.open(task.kind,task.id);
-        if(task.kind==="dubbing")window.dispatchEvent(new CustomEvent("open-dub-project",{detail:task.id}));
+        await window.toolbox.open(task.kind,task.id,task.mode);
       };
       return button;
     }));
@@ -99,9 +100,9 @@
       groups[task.kind].push(state);
     }
     for (const task of projects) {
-      if (task.id === activeId) groups.dubbing.push("working");
-      else if (task.error || task.over) groups.dubbing.push("error");
-      else groups.dubbing.push(task.exported ? "completed" : "pending");
+      if (task.id === activeId) groups[videoTool(task)].push("working");
+      else if (task.error || task.over) groups[videoTool(task)].push("error");
+      else groups[videoTool(task)].push(task.exported ? "completed" : "pending");
     }
     const voiceState = get("ttsView").dataset.status;
     if (["working", "error", "completed"].includes(voiceState)) groups.tts.push(voiceState);
@@ -121,9 +122,9 @@
   const disabledReasons={
     batchStartBtn:"请先勾选待开始的视频",enhanceBatchStart:"请先勾选待开始的视频",enhanceApplyBatch:"选择未提交的任务并勾选目标视频",
     copyRegionsBtn:"先框选区域，再勾选其他待处理视频",ttsExport:"先生成当前文案的配音，再导出 WAV",ttsSelectAll:"请先导入 SRT 字幕",
-    dubBatch:"请先勾选要处理的视频",dubRecognize:"请添加带原声的视频。无声视频可识别画面字幕或导入 SRT",
-    dubPreview:"请先完成译文、生成全部配音，并处理超时或重叠",dubCorrect:"需完成翻译并审查出疑点后才能修正",
-    dubFit:"仅在译文完整且配音超时时可适配",dubReview:"请先完成目标语言的全部翻译",dubGenerate:"请先完成目标语言的全部翻译",
+    dubRecognize:"请添加带原声的视频。无声视频可识别画面字幕或导入 SRT",
+    dubPreview:"请先准备文案、生成全部配音，并处理超时或重叠",dubCorrect:"需完成翻译并审查出疑点后才能修正",
+    dubFit:"仅在文案完整且配音超时时可适配",dubReview:"请先完成目标语言的全部翻译",dubGenerate:"请先完成全部配音文案并核对识别结果",
     cueProblem:"当前没有需要定位的问题",cuePrev:"当前列表不足两句",cueNext:"当前列表不足两句",
     enhanceCompare:"原片和成片均可预览时才能对比",enhanceResult:"等待可预览的成片",outputTab:"等待可预览的擦除结果"
   };

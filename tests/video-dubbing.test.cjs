@@ -112,33 +112,27 @@ test("legacy source edits migrate conservatively and malformed SRT never replace
   assert.deepEqual(fixture.handlers.get("dub:state")(),before);
 });
 
-test("batch stop finishes the current video, reports remaining ids and allows resuming",async t=>{
-  let release,entered;
-  const started=new Promise(resolve=>{entered=resolve;});
-  const waiting=new Promise(resolve=>{release=resolve;});
-  let calls=0;
-  const fixture=seededProjects(t,2,1,async input=>{
-    if(++calls===1){entered();await waiting;}
-    return input.map(cue=>({id:cue.id,translated:"Translated"}));
-  });
-  for(const target of fixture.projects){
-    await fixture.handlers.get("dub:select")(target.id);
-    await fixture.handlers.get("dub:edit")({id:target.cues[0].id,field:"translated",value:""});
-  }
-  const running=fixture.handlers.get("dub:batch")({ids:fixture.projects.map(target=>target.id),operation:"translate",locale:"th-TH"});
-  await started;
-  assert.equal(fixture.api.isBusy(),true);
-  await assert.rejects(fixture.handlers.get("dub:select")("project-0"),/执行中/);
-  assert.deepEqual(fixture.handlers.get("dub:stop-batch")(),{requested:true});
-  release();
-  const stopped=await running;
-  assert.deepEqual(stopped.batchResult,{succeeded:1,failed:0,skipped:0,stopped:true,errors:[],remainingIds:["project-1"]});
-  assert.equal(fixture.api.isBusy(),false);
-  assert.equal(stopped.id,"project-1");
-  const resumed=await fixture.handlers.get("dub:batch")({ids:stopped.batchResult.remainingIds,operation:"translate",locale:"th-TH"});
-  assert.equal(resumed.batchResult.succeeded,1);
-  assert.deepEqual(resumed.batchResult.remainingIds,[]);
-  assert.deepEqual(fixture.handlers.get("dub:stop-batch")(),{requested:false});
+test("original and custom modes keep separate scripts across restart without translation",async t=>{
+  const {handlers:h,options}=seededProjects(t);
+  assert.equal(h.has("dub:batch"),false);
+  const original=await h.get("dub:mode")({mode:"original"});
+  assert.equal(original.cues[0].translated,"Source 0");
+  await h.get("dub:edit")({id:original.cues[0].id,field:"text",value:"原文改动"});
+  await h.get("dub:mode")({mode:"custom"});
+  const add=h.get("dub:script");
+  const p=await add({text:"配音",start:1,end:2});
+  assert.equal(p.cues[0].translated,"配音");
+  await assert.rejects(add({text:"重叠",start:1,end:3}),/重叠/);
+  await assert.rejects(add({text:"超时",start:3,end:101}),/时长/);
+  register(options);
+  assert.equal(h.get("dub:state")().cues[0].text,"配音");
+  const list=h.get("dub:list")("translate");
+  assert.equal(list.projects[0].mode,"custom");
+  assert.equal(list.visible[0].locale,"th-TH");
+  assert.equal(list.visible[0].translated,1);
+  assert.equal(h.get("dub:state")().mode,"custom");
+  assert.equal((await h.get("dub:mode")({mode:"original"})).cues[0].translated,"原文改动");
+  assert.equal((await h.get("dub:mode")({mode:"translate"})).cues[0].translated,"Old 0");
 });
 test("every supported market has its own translation and review instructions",()=>{
   for(const locale of Object.keys(samples)){
@@ -176,7 +170,7 @@ test("source languages use documented codes and only report language metadata re
   assert.deepEqual(summarizeSpeechLanguages([{}, {language_code:"und"}],"id-ID").detectedLanguages,[]);
 });
 
-test("source language hints persist per project, preserve existing work and are used in batch recognition",{skip:!fs.existsSync(ffmpeg)||!fs.existsSync(ffprobe)},async t=>{
+test("source language hints persist per project, preserve existing work and are used in individual recognition",{skip:!fs.existsSync(ffmpeg)||!fs.existsSync(ffprobe)},async t=>{
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),"video-dub-language-"));
   t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
   const source=path.join(dir,"source.mp4"),srt=path.join(dir,"source.srt");
@@ -225,7 +219,7 @@ test("source language hints persist per project, preserve existing work and are 
   assert.equal(handlers.get("dub:state")().sourceLanguage,"ms-MY");
   detected=null;
   const beforeBatch=requests.length;
-  await handlers.get("dub:batch")({ids:[first.id,second.id,third.id],operation:"recognize"});
+  for(const p of [second,third]){await handlers.get("dub:select")(p.id);await handlers.get("dub:recognize")();}
   assert.deepEqual(requests.slice(beforeBatch).map(config=>config.language_codes),[["id-ID"],["ms-MY"]]);
   assert.equal(handlers.get("dub:state")().id,third.id);
   await handlers.get("dub:select")(second.id);
@@ -311,7 +305,14 @@ test("two exported cues keep their offsets, silence and cached audio on restart"
   for(const cue of otherProject.cues)await handlers.get("dub:edit")({id:cue.id,field:"translated",value:cue.text+" other"});
   await handlers.get("dub:select")(project.id);
   options.dialog.showOpenDialog=async()=>({filePaths:[other]});
-  await handlers.get("dub:batch")({ids:[project.id,otherId],operation:"export",kind:"srt"});
+  const saveDialog=options.dialog.showSaveDialog;
+  for(const [id,name] of [[project.id,"source.th-TH.srt"],[otherId,"source.th-TH-2.srt"]]){
+    await handlers.get("dub:select")(id);
+    options.dialog.showSaveDialog=async()=>({filePath:path.join(other,name)});
+    await handlers.get("dub:export")("srt");
+  }
+  options.dialog.showSaveDialog=saveDialog;
+  await handlers.get("dub:select")(project.id);
   assert.ok(fs.readFileSync(path.join(other,"source.th-TH.srt"),"utf8").includes("Changed"));
   assert.ok(fs.readFileSync(path.join(other,"source.th-TH-2.srt"),"utf8").includes("One other"));
   register(options);
@@ -323,14 +324,13 @@ test("two exported cues keep their offsets, silence and cached audio on restart"
   const thirdProject=await handlers.get("dub:drop")(thirdSource);
   await handlers.get("dub:select")(otherId);
   await handlers.get("dub:edit")({id:otherProject.cues[0].id,field:"translated",value:""});
-  const partial=await handlers.get("dub:batch")({ids:[thirdProject.id,otherId],operation:"translate",locale:"th-TH"});
-  assert.equal(partial.batchResult.succeeded,1);
-  assert.equal(partial.batchResult.failed,1);
-  assert.equal(partial.batchResult.errors[0].id,thirdProject.id);
+  await handlers.get("dub:select")(thirdProject.id);
+  await assert.rejects(handlers.get("dub:translate")("th-TH"));
+  await handlers.get("dub:select")(otherId);
+  await handlers.get("dub:translate")("th-TH");
   assert.equal(handlers.get("dub:state")().id,otherId);
   assert.equal(handlers.get("dub:state")().cues[0].translated,"One translated");
-  assert.ok(handlers.get("dub:list")().projects.find(p=>p.id===thirdProject.id).error);
-  await handlers.get("dub:batch")({ids:[otherId],operation:"synth",...settings});
+  await handlers.get("dub:synth")(settings);
   assert.equal(handlers.get("dub:list")().projects.find(p=>p.id===otherId).generated,2);
   const oldSignature=handlers.get("dub:state")().cues[0].audio.signature;
   const doubaoSettings={model:"doubao-seed-tts-3.0",voice:require("../app/doubao-tts.cjs").voices[0].name,rate:50,style:""};
@@ -470,7 +470,7 @@ test("MP4 can mix local music and burn translated captions without changing WAV 
   const assets=path.join(dir,"素材 [test]");fs.mkdirSync(assets);
   const files=Object.fromEntries(["source.mp4","source.srt","voice.wav","music.wav"].map(name=>[name,path.join(assets,name)]));
   const ff=args=>execFileSync(ffmpeg,["-hide_banner","-loglevel","error",...args],{maxBuffer:1024*1024});
-  ff(["-f","lavfi","-i","color=c=black:s=320x180:r=25","-t","4","-c:v","libx264","-pix_fmt","yuv420p",files["source.mp4"]]);
+  ff(["-f","lavfi","-i","color=c=black:s=320x180:r=25","-f","lavfi","-i","sine=frequency=400:duration=4","-t","4","-c:v","libx264","-pix_fmt","yuv420p",files["source.mp4"]]);
   fs.writeFileSync(files["source.srt"],"1\n00:00:01,000 --> 00:00:02,500\nHello\n");
   ff(["-f","lavfi","-i","sine=frequency=800:duration=0.7","-ar","24000",files["voice.wav"]]);
   ff(["-f","lavfi","-i","sine=frequency=220:duration=3","-ar","24000",files["music.wav"]]);
@@ -506,4 +506,29 @@ test("MP4 can mix local music and burn translated captions without changing WAV 
   assert.equal(require("node:crypto").createHash("sha256").update(fs.readFileSync(files["source.mp4"])).digest("hex"),sourceHash);
   await h.get("dub:render-settings")({removeMusic:true,burn:false});
   assert.equal(h.get("dub:state")().renderSettings.music,null);
+  await h.get("dub:mode")({mode:"custom"});
+  await h.get("dub:script")({text:"直接配音",start:0,end:3});
+  await h.get("dub:synth")({voice:"Kore",rate:0,style:""});
+  out=path.join(dir,"custom.mp4");
+  await h.get("dub:export")("mp4");
+  assert.ok(preVoice(out).some(n=>n!==0));
+  await h.get("dub:mode")({mode:"original"});
+  await h.get("dub:synth")({voice:"Kore",rate:0,style:""});
+  const peaks=[];
+  for(const original of [0,20,100]){
+    await h.get("dub:render-settings")({original});
+    out=path.join(dir,"original-"+original+".mp4");
+    await h.get("dub:export")("mp4");
+    const data=preVoice(out);
+    peaks.push(Math.max(...new Int16Array(data.buffer,data.byteOffset,data.length/2)));
+  }
+  assert.ok(peaks[0]===0&&peaks[1]>0&&peaks[2]>peaks[1]*3);
+  const original=h.get("dub:state")();
+  const custom=await h.get("dub:mode")({mode:"custom"});
+  assert.notEqual(original.output,custom.output);
+  assert.deepEqual(fs.readFileSync(custom.output),fs.readFileSync(path.join(dir,"custom.mp4")));
+  assert.ok(custom.exports.mp4&&custom.cues[0].audioValid);
+  const restored=await h.get("dub:mode")({mode:"original"});
+  assert.equal(restored.output,original.output);
+  assert.ok(restored.exports.mp4&&restored.cues[0].audioValid);
 });

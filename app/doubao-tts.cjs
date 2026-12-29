@@ -1,7 +1,7 @@
 "use strict";
 const {randomUUID}=require("node:crypto");
 const model="doubao-seed-tts-3.0";
-const locales={"zh-TW":"zh-CN-x-taiwan","zh-HK":"yue","th-TH":"th","id-ID":"id","vi-VN":"vi","es-ES":"es","es-MX":"es-MX","pt-BR":"pt-BR","pt-PT":"pt","en-US":"en","en-GB":"en-GB","ms-MY":"ms"};
+const locales={"zh-CN":"zh","zh-TW":"zh-CN-x-taiwan","zh-HK":"yue","th-TH":"th","id-ID":"id","vi-VN":"vi","es-ES":"es","es-MX":"es-MX","pt-BR":"pt-BR","pt-PT":"pt","en-US":"en","en-GB":"en-GB","ms-MY":"ms"};
 const voices=[
   {name:"multi_female_tuanzi_v3_uranus_bigtts",label:"团子 · 通用",gender:"Female",sampleLocale:"zh-CN"},
   {name:"multi_female_zhixingnv_v3_uranus_bigtts",label:"知性女声 · 解说",gender:"Female",sampleLocale:"zh-CN"},
@@ -31,7 +31,7 @@ function decodeStream(text){
 async function synthesize(fetcher,key,input){
   if(!key)throw Error("请先配置豆包语音 API Key。");
   if(!Object.hasOwn(locales,input.locale)||!voices.some(v=>v.name===input.voice))throw Error("豆包语种或音色无效。");
-  const body={text:input.text,model_id:model,language_code:locales[input.locale],output_format:{format:"pcm",sample_rate:24000},voice_settings:{speed:1+input.rate/100,instructions:input.style?[input.style]:[]},enable_subtitle:!["zh-TW","zh-HK"].includes(input.locale)};
+  const body={text:input.text,model_id:model,language_code:locales[input.locale],output_format:{format:"pcm",sample_rate:24000},voice_settings:{speed:1+input.rate/100,instructions:input.style?[input.style]:[]},enable_subtitle:!["zh-CN","zh-TW","zh-HK"].includes(input.locale)};
   let response,raw;
   try{
     response=await fetcher("https://voice.cn-beijing.volces.com/api/v3/text-to-speech/"+encodeURIComponent(input.voice)+"/streaming",{method:"POST",headers:{"X-Api-Key":key,"Content-Type":"application/json","X-Request-Id":randomUUID()},body:JSON.stringify(body),signal:AbortSignal.timeout(120000),redirect:"error"});

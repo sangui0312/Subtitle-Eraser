@@ -158,8 +158,12 @@
     event.stopPropagation();
     dropZone.classList.remove("tts-dragover");
     const files=Array.from(event.dataTransfer.files);
+    if(files.length&&files.every(file=>/\.mp4$/i.test(file.name))){
+      if(busy)return status("正在处理字幕，请稍后再导入视频。");
+      return window.toolbox.open("tts",null,"original",files);
+    }
     if(files.length!==1||!files[0].name.toLowerCase().endsWith(".srt")){
-      status("请一次拖入一个 SRT 字幕文件。");
+      status("请拖入一个 SRT 或 MP4 视频，请勿混合导入。");
       return;
     }
     run(()=>importSubtitle(()=>api.drop(files[0])));

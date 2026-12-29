@@ -57,8 +57,8 @@ function register({handle:registerHandler,dialog,win,directory,tts,report:notify
     const glossary=terms.filter(term=>text.toLowerCase().includes(term.from.toLowerCase()));
     return glossary.length?{...input,glossary}:input;
   }
-  let projects=[],archived=[],selectedId=null,project=null,busy=false,batchContext=null;
-  const report=value=>notify({...value,projectId:project?.id,...(batchContext&&value.task!=="batch"?{name:project?.name,batchDone:batchContext.done,batchTotal:batchContext.total}:{})});
+  let projects=[],archived=[],selectedId=null,project=null,busy=false;
+  const report=value=>notify({...value,projectId:project?.id});
   if(fs.existsSync(manifest)){
     const saved=JSON.parse(fs.readFileSync(manifest,"utf8"));
     if(saved.schema!==2||!Array.isArray(saved.projects))throw Error("视频项目列表格式无效。");
@@ -75,16 +75,22 @@ function register({handle:registerHandler,dialog,win,directory,tts,report:notify
     if(cue.translationStale===undefined)cue.translationStale=!!(cue.translated&&cue.needsReview&&!cue.previousTranslation);
   }
   selectedId=project?.id||null;
-  const persist=()=>writeJSON(manifest,{schema:2,selectedId,projects,archived});
+  const direct=()=>project?.mode==="original"||project?.mode==="custom";
+  const syncText=()=>{
+    if(direct())for(const c of project.cues){
+      c.translated=c.text;c.translationStale=false;c.needsReview=false;
+    }
+  };
+  const persist=()=>{syncText();writeJSON(manifest,{schema:2,selectedId,projects,archived});};
   if(project&&!fs.existsSync(manifest))persist();
-  const actions=new Map();
   function handle(name,fn){
-    const action=fn.unguarded||fn;actions.set(name,action);
-    registerHandler(name,fn.unguarded&&["dub:recognize","dub:ocr","dub:translate","dub:synth","dub:export","dub:review","dub:fit"].includes(name)?guard(async(...args)=>{
-      const result=await action(...args);
-      if(result&&project?.batchOperation===name.slice(4)){project.batchError=null;project.batchOperation=null;persist();}
-      return result;
-    }):fn);
+    registerHandler(name,(...args)=>{
+      if(project?.mode==="custom"&&["dub:recognize","dub:ocr","dub:subtitles"].includes(name))
+        throw Error("请先切换到原文配音或翻译配音。");
+      if(direct() && ["dub:translate","dub:review","dub:correct","dub:language-version","dub:back-translate","dub:apply-fit"].includes(name))
+        throw Error("请先切换到翻译配音模式。");
+      return fn(...args);
+    });
   }
   const folder=()=>path.join(root,project.id);
   const file=name=>path.join(folder(),name);
@@ -111,7 +117,7 @@ function register({handle:registerHandler,dialog,win,directory,tts,report:notify
   }
   const state=()=>{
     if(project)for(const cue of project.cues)cue.audioValid=audioValid(project,cue);
-    return project?{...project,glossary:(readGlossary()[project.locale]||[]).map(({from,to})=>from+"="+to).join("\n")}:null;
+    return project?{...project,tracks:undefined,glossary:(readGlossary()[project.locale]||[]).map(({from,to})=>from+"="+to).join("\n")}:null;
   };
   function replaceAudio(c,audio){
     if(c.audio&&c.audio.name!==audio?.name){
@@ -136,7 +142,7 @@ function register({handle:registerHandler,dialog,win,directory,tts,report:notify
       busy=true;
       try{return await fn(...args);}finally{busy=false;}
     };
-    wrapped.unguarded=fn;
+
     return wrapped;
   };
   const post=(endpoint,body)=>tts.googleRequest(endpoint,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
@@ -174,11 +180,22 @@ function register({handle:registerHandler,dialog,win,directory,tts,report:notify
     if(errors.length)throw Error(errors.join("\n"));
     return state();
   }
-  handle("dub:list",()=>({selectedId,projects:projects.map(p=>{
+  function summarize(p){
     const ordered=[...p.cues].sort((a,b)=>a.start-b.start);
     const over=ordered.filter((c,i)=>{const limit=ordered[i+1]?.start??p.duration;return c.end>limit+0.001||audioValid(p,c)&&c.start+c.audio.duration>limit+0.005;}).length;
-    return {id:p.id,name:p.name,duration:p.duration,locale:p.locale,total:p.cues.length,translated:p.cues.filter(c=>c.translated&&!c.translationStale&&!c.ocrUncertain).length,generated:p.cues.filter(c=>audioValid(p,c)).length,over,output:!!p.output,exported:!!p.exports?.mp4,error:p.batchError||p.cues.find(c=>c.generationError)?.generationError||null};
-  })}));
+    return {id:p.id,name:p.name,mode:p.mode,duration:p.duration,locale:p.locale,total:p.cues.length,translated:p.cues.filter(c=>c.translated&&!c.translationStale&&!c.ocrUncertain).length,generated:p.cues.filter(c=>audioValid(p,c)).length,over,output:!!p.output,exported:!!p.exports?.mp4,error:p.cues.find(c=>c.generationError)?.generationError||null};
+  }
+  handle("dub:list",workspace=>{
+    const list=projects.map(summarize);
+    if(!["translate","custom","original"].includes(workspace))return {selectedId,projects:list};
+    const visible=projects.map((p,i)=>{
+      if((p.mode||"translate")===workspace)return list[i];
+      const track=p.tracks?.[workspace];
+      return summarize({id:p.id,name:p.name,duration:p.duration,mode:workspace,
+        locale:workspace==="translate"?"th-TH":"zh-CN",cues:[],...track});
+    });
+    return {selectedId,projects:list,visible};
+  });
   handle("dub:select",guard(id=>{
     const selected=projects.find(p=>p.id===id);
     if(!selected)throw Error("视频任务不存在。");
@@ -268,7 +285,7 @@ function register({handle:registerHandler,dialog,win,directory,tts,report:notify
     if(!project.cues.length)throw Error("请先导入或识别原文字幕。");
     if(locale===project.locale)return state();
     const current=project, family=current.languageFamily||current.id;
-    const sibling=p=>(p.languageFamily||p.id)===family&&p.locale===locale;
+    const sibling=p=>(p.languageFamily||p.id)===family&&(p.tracks?.translate?.locale||p.locale)===locale;
     let next=projects.find(sibling);
     if(!next){
       next=archived.find(sibling);
@@ -286,7 +303,9 @@ function register({handle:registerHandler,dialog,win,directory,tts,report:notify
       projects.push(next);
     }
     current.languageFamily=family;
-    project=next;selectedId=next.id;persist();return state();
+    project=next;selectedId=next.id;
+    if(direct())switchMode({mode:"translate"});
+    persist();return state();
   }));
   handle("dub:save-glossary",guard(raw=>{
     requireProject();
@@ -343,6 +362,51 @@ function register({handle:registerHandler,dialog,win,directory,tts,report:notify
     if(switching){project.locale=locale;project.cues=working;invalidate();persist();}
     return state();
   }));
+  function switchMode({mode,locale}){
+    if(!project)throw Error("请先添加视频。");
+    if(!["original","custom","translate"].includes(mode))throw Error("配音模式无效。");
+    const previous=project.mode||"translate";
+    const tracks=project.tracks||{};
+    if(mode!==previous){
+      const keys=["cues","locale","speechRecognition","model","voice","style","rate","renderSettings","output","exports"];
+      tracks[previous]=Object.fromEntries(keys.map(k=>[k,project[k]]));
+      const source=mode==="translate"?tracks.original:tracks.translate;
+      const cues=mode==="custom"?[]:(source?.cues||[]).map(c=>({
+        id:randomUUID(),start:c.start,end:c.end,text:c.text,translated:"",audio:null,
+        ocrUncertain:c.ocrUncertain,ocrSource:c.ocrSource
+      }));
+      const saved=tracks[mode];
+      const next=saved?{output:null,exports:{},renderSettings:undefined,model:undefined,...saved}
+        :{cues,output:null,exports:{},locale:"zh-CN",speechRecognition:source?.speechRecognition};
+      if(!next.cues.length&&cues.length){
+        next.cues=cues;next.speechRecognition=source.speechRecognition;
+      }
+      for(const k of keys)if(Object.hasOwn(next,k))project[k]=next[k];
+      delete tracks[mode];
+      project.tracks=tracks;project.mode=mode;
+    }else if(direct()&&locale){
+      if(locale!=="zh-CN"&&!Object.hasOwn(samples,locale))throw Error("配音语言无效。");
+      project.locale=locale;invalidate();
+    }else return state();
+    persist();return state();
+  }
+  handle("dub:mode",guard(switchMode));
+  handle("dub:script",guard(input=>{
+    requireProject();
+    if(project.mode!=="custom")throw Error("请切换到自定义配音。");
+    if(input.remove){
+      if(!project.cues.some(c=>c.id===input.remove))throw Error("文案不存在。");
+      project.cues=project.cues.filter(c=>c.id!==input.remove);
+    }else{
+      const text=String(input.text||"").trim(),start=Number(input.start),end=Number(input.end);
+      if(!text||text.length>3000)throw Error("请输入 1–3000 字的配音文案。");
+      if(!Number.isFinite(start)||!Number.isFinite(end)||start<0||start>=end||end>project.duration)throw Error("请检查起止时间，不能超过视频时长。");
+      if(project.cues.some(c=>start<c.end&&end>c.start))throw Error("时间段与已有文案重叠，请调整起止时间。");
+      project.cues.push({id:randomUUID(),start,end,text,translated:text,audio:null});
+      project.cues.sort((a,b)=>a.start-b.start);
+    }
+    invalidate();persist();return state();
+  }));
   handle("dub:edit",guard(input=>{
     requireProject();const c=project.cues.find(c=>c.id===input.id);
     if(!c)throw Error("字幕不存在。");
@@ -350,6 +414,9 @@ function register({handle:registerHandler,dialog,win,directory,tts,report:notify
     if(input.field==="start"||input.field==="end"){
       const value=Number(input.value);
       if(!Number.isFinite(value)||value<0||value>project.duration||(input.field==="start"?value>=c.end:value<=c.start))throw Error("字幕时间无效。");
+      if(project.mode==="custom"&&project.cues.some(other=>other!==c&&
+        (input.field==="start"?value:c.start)<other.end&&(input.field==="end"?value:c.end)>other.start))
+        throw Error("时间段与其他文案重叠。");
       c[input.field]=value;
       c.fitSuggestion=null;
     }else{
@@ -486,7 +553,7 @@ function register({handle:registerHandler,dialog,win,directory,tts,report:notify
           c.fitSuggestion=null;invalidate();persist();continue;
         }
       }
-      if(c.fitSuggestion)continue;
+      if(direct()||c.fitSuggestion)continue;
       const result=await textRequest(shorteningInstruction(project.locale),{original:c.text,translation:c.translated,availableSeconds:available,spokenSeconds:c.audio.duration});
       const candidate=typeof result?.candidate==="string"?result.candidate.trim():"";
       if(candidate&&candidate!==c.translated&&candidate.length<=3000){
@@ -543,7 +610,7 @@ function register({handle:registerHandler,dialog,win,directory,tts,report:notify
     await ffmpeg(["-f","s16le","-ar",String(rate),"-ac","1","-i",raw,"-c:a","pcm_s16le",file("timeline.wav")]);
     return file("timeline.wav");
   }
-  const exportSettings=()=>({music:null,volume:15,burn:false,...project.renderSettings});
+  const exportSettings=()=>({music:null,volume:15,original:0,burn:false,...project.renderSettings});
   handle("dub:pick-music",guard(async()=>{
     requireProject();
     const extensions=["wav","mp3","m4a","aac","ogg","flac"];
@@ -560,6 +627,10 @@ function register({handle:registerHandler,dialog,win,directory,tts,report:notify
   handle("dub:render-settings",guard(input=>{
     requireProject();
     const settings=exportSettings();
+    if(input?.original!==undefined){
+      if(![0,20,100].includes(input.original)||(!project.hasAudio&&input.original))throw Error("原声音量无效。");
+      settings.original=input.original;
+    }
     if(input?.removeMusic===true)settings.music=null;
     if(typeof input?.burn==="boolean")settings.burn=input.burn;
     if(input?.volume!==undefined){
@@ -572,14 +643,25 @@ function register({handle:registerHandler,dialog,win,directory,tts,report:notify
   const subtitleText=()=>[...project.cues].sort((a,b)=>a.start-b.start).map((c,i)=>`${i+1}\r\n${srtTime(c.start)} --> ${srtTime(c.end)}\r\n${c.translated}\r\n`).join("\r\n");
   async function renderVideo(options){
     await assemble(options);
-    const source=file("dubbed.mp4"),settings=exportSettings();
+    const source=file(direct()?"dubbed-"+project.mode+".mp4":"dubbed.mp4"),settings=exportSettings();
     const inputs=["-i",project.source,"-i",file("timeline.wav")],filters=[];
     let audio=["-map","1:a:0"];
+    const tracks=["[1:a:0]"];
+    if(project.hasAudio&&settings.original>0){
+      const offset=project.audioStart-project.videoStart;
+      const align=offset>=0?"adelay="+Math.round(offset*1000)+":all=1":"atrim=start="+(-offset)+",asetpts=PTS-STARTPTS";
+      filters.push("[0:a:0]asetpts=PTS-STARTPTS,"+align+",volume="+settings.original/100+",apad[original]");
+      tracks.push("[original]");
+    }
     if(settings.music&&settings.volume>0){
       const {path:music,size,mtime}=settings.music,stat=fs.statSync(music,{throwIfNoEntry:false});
       if(!stat?.isFile()||stat.size!==size||stat.mtimeMs!==mtime)throw Error("伴奏文件已移动或变化，请重新选择。");
       inputs.push("-i",music);
-      filters.push("[2:a:0]asetpts=PTS-STARTPTS,volume="+(settings.volume/100)+",apad[bg];[1:a:0][bg]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95:level=0:latency=1[mix]");
+      filters.push("[2:a:0]asetpts=PTS-STARTPTS,volume="+(settings.volume/100)+",apad[bg]");
+      tracks.push("[bg]");
+    }
+    if(tracks.length>1){
+      filters.push(tracks.join("")+"amix=inputs="+tracks.length+":duration=first:normalize=0,alimiter=limit=0.95:level=0:latency=1[mix]");
       audio=["-map","[mix]"];
     }
     let video=["-map","0:v:0","-c:v","copy"];
@@ -626,63 +708,6 @@ function register({handle:registerHandler,dialog,win,directory,tts,report:notify
     return state();
   }
   handle("dub:export",guard(exportProject));
-  handle("dub:stop-batch",()=>{
-    if(!batchContext)return {requested:false};
-    batchContext.stopRequested=true;
-    return {requested:true};
-  });
-  handle("dub:batch",guard(async input=>{
-    if(!Array.isArray(input.ids)||!input.ids.length||!["recognize","ocr","translate","synth","export","review","fit"].includes(input.operation))throw Error("请选择批量任务。");
-    const targets=[...new Set(input.ids)].map(id=>projects.find(p=>p.id===id));
-    if(targets.some(p=>!p))throw Error("视频任务不存在。");
-    let destination;
-    if(input.operation==="export"){
-      if(!["srt","wav","mp4"].includes(input.kind))throw Error("导出格式无效。");
-      const selected=await dialog.showOpenDialog(win(),{properties:["openDirectory","createDirectory"]});
-      if(selected.canceled)return null;
-      destination=selected.filePaths[0];
-    }
-    const original=project;
-    const batchResult={succeeded:0,failed:0,skipped:0,stopped:false,errors:[],remainingIds:[]};
-    let done=0;
-    batchContext={done,total:targets.length,stopRequested:false};
-    try{
-      for(const target of targets){
-        if(batchContext.stopRequested){batchResult.stopped=true;batchResult.remainingIds=targets.slice(done).map(p=>p.id);break;}
-        project=target;
-        batchContext.done=done;
-        report({task:"batch",done,total:targets.length,name:target.name});
-        try{
-          requireProject();
-          let skipped=false;
-          if(input.operation==="recognize"){
-            if(!target.cues.length)await actions.get("dub:recognize")();else skipped=true;
-          }else if(input.operation==="ocr"){
-            if(!target.cues.length)await actions.get("dub:ocr")();else skipped=true;
-          }else if(input.operation==="translate"){
-            if(target.locale!==input.locale&&target.cues.some(c=>c.translated))throw Error("已有其他语言译文，请单独切换语言。");
-            await actions.get("dub:translate")(input.locale);
-          }else if(input.operation==="synth"){
-            await actions.get("dub:synth")({model:input.model,voice:input.voice,rate:input.rate,style:input.style,force:input.force===true});
-          }else if(input.operation==="review"||input.operation==="fit"){
-            await actions.get("dub:"+input.operation)();
-          }else{
-            const stem=path.parse(target.name).name+"."+target.locale;
-            let output=path.join(destination,stem+"."+input.kind),n=2;
-            while(fs.existsSync(output))output=path.join(destination,stem+"-"+n++ +"."+input.kind);
-            await exportProject(input.kind,output);
-          }
-          target.batchError=null;target.batchOperation=null;
-          if(skipped)batchResult.skipped++;else batchResult.succeeded++;
-        }catch(error){
-          target.batchError=error.message;target.batchOperation=input.operation;batchResult.failed++;
-          batchResult.errors.push({id:target.id,name:target.name,message:error.message});
-        }
-        persist();report({task:"batch",done:++done,total:targets.length,name:target.name});
-      }
-    }finally{batchContext=null;project=original;persist();}
-    return {...state(),batchResult};
-  }));
-  return {name:()=>project?.name,isBusy:()=>busy,media:kind=>{const active=projects.find(p=>p.id===selectedId);return kind==="source"?active?.source:active?.output;}};
+  return {mode:()=>project?.mode,name:()=>project?.name,isBusy:()=>busy,media:kind=>{const active=projects.find(p=>p.id===selectedId);return kind==="source"?active?.source:active?.output;}};
 }
 module.exports={register,groupWords,srtTime};
